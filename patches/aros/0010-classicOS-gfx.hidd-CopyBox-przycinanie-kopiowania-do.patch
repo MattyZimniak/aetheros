@@ -1,7 +1,7 @@
 From 620564ac4d2fdbbee5d608db18ff616f6b06a2dc Mon Sep 17 00:00:00 2001
 From: classicOS <classicos@localhost>
 Date: Mon, 28 Dec 2026 20:13:32 +0100
-Subject: [PATCH 10/14] =?UTF-8?q?classicOS:=20gfx.hidd=20CopyBox=20?=
+Subject: [PATCH 10/16] =?UTF-8?q?classicOS:=20gfx.hidd=20CopyBox=20?=
  =?UTF-8?q?=E2=80=94=20przycinanie=20kopiowania=20do=20granic=20obu=20bitm?=
  =?UTF-8?q?ap=20(awaria=20przy=20przeci=C4=85ganiu=20ekranu=20na=20linuxfb?=
  =?UTF-8?q?)?=
