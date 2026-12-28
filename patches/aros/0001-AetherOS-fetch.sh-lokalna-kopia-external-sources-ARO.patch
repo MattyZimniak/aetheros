@@ -1,11 +1,8 @@
-From d19beceedde12994aa2b5f31002611d702c04ba8 Mon Sep 17 00:00:00 2001
-From: classicOS <classicos@localhost>
-Date: Mon, 28 Dec 2026 18:02:28 +0100
-Subject: [PATCH 01/16] =?UTF-8?q?classicOS:=20fetch.sh=20=E2=80=94=20lokal?=
- =?UTF-8?q?na=20kopia=20external-sources=20(AROS=5FCACHE=5FBASE)?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
+From bb66398d37c1533715672775175d32f84f31ed2a Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 22:04:32 +0100
+Subject: [PATCH 1/6] AetherOS: fetch.sh - lokalna kopia external-sources
+ (AROS_CACHE_BASE)
 
 ---
  scripts/fetch.sh | 2 +-

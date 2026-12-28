@@ -1,5 +1,5 @@
 #!/bin/sh
-# classicOS — budowa AROS linux-x86_64 hosted (etap M0).
+# AetherOS — budowa AROS linux-x86_64 hosted (etap M0).
 # SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
 set -eu
 

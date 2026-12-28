@@ -1,9 +1,9 @@
-# classicOS
+# AetherOS
 
 AROS x86-64 na jądrze Linuksa: komputer startuje prosto do Workbencha, bez X11 i pulpitu Linuksa.
-Linux obsługuje sprzęt, AROS — wszystko, co widzi użytkownik. Wzorem API, zachowania i wyglądu jest AmigaOS 4.1.
+Linux obsługuje sprzęt, AROS — wszystko, co widzi użytkownik. Wzorem API, zachowania i wyglądu jest AmigaOS 3.2.3 (SMP i ochrona pamięci to rozszerzenia AetherOS).
 
-Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „classicOS — plan projektu”.
+Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „AetherOS — plan projektu”.
 
 ## Stan
 
@@ -30,25 +30,25 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 | Katalog | Zawartość |
 | --- | --- |
 | `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`) |
-| `patches/aros/` | zmiany classicOS w drzewie AROS (gałąź `classicos`) |
+| `patches/aros/` | zmiany AetherOS w drzewie AROS (gałąź `aetheros`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
 
 ## Obraz i test w QEMU (M1)
 
 ```
-scripts/build-image.sh     # jądro Ubuntu, initramfs z AROSBootstrap jako /init, partycja CLASSICOS_SYS
+scripts/build-image.sh     # jądro Ubuntu, initramfs z AROSBootstrap jako /init, partycja AETHEROS_SYS
 scripts/run-qemu.sh
 ```
 
 ## Pendrive do testu na sprzęcie (X280)
 
 ```
-scripts/build-usb.sh       # image-usb/classicos-usb.img: ESP z UKI (jądro+initramfs+parametry) + CLASSICOS_SYS
-sudo dd if=image-usb/classicos-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
+scripts/build-usb.sh       # image-usb/aetheros-usb.img: ESP z UKI (jądro+initramfs+parametry) + AETHEROS_SYS
+sudo dd if=image-usb/aetheros-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
 ```
 
 Secure Boot musi być wyłączony. Dziennik startu (log jądra i AROS) zapisuje się na partycji systemu
-jako `classicos-boot.log` (w AROS: `System:classicos-boot.log`).
+jako `aetheros-boot.log` (w AROS: `System:aetheros-boot.log`).
 
 ## Uruchomienie w oknie (M0)
 
@@ -61,4 +61,4 @@ cd build-hosted/bin/linux-x86_64/AROS && ./boot/linux/AROSBootstrap
 Nasz kod: **GPL-3.0-or-later OR APL-1.1** (do wyboru przez odbiorcę) — `LICENSE.GPL-3`, `LICENSE.APL-1.1`.
 Dzięki temu łączy się z AROS (APL 1.1, niezgodna z GPL), a osobno jest dostępny na GPL3.
 Zmiany w istniejących plikach AROS (`patches/aros/`) pozostają na APL 1.1.
-AmigaOS 4.1 jest wyłącznie wzorem: zachowanie odtwarzamy z dokumentacji, bez kopiowania kodu ani nagłówków SDK.
+AmigaOS 3.2.3 jest wyłącznie wzorem: zachowanie odtwarzamy z dokumentacji, bez kopiowania kodu ani nagłówków NDK.

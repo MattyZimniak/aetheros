@@ -1,7 +1,7 @@
-From e11fb5fc7734c88356eaac94900492bb72659be3 Mon Sep 17 00:00:00 2001
-From: classicOS <classicos@localhost>
-Date: Mon, 28 Dec 2026 18:02:28 +0100
-Subject: [PATCH 02/16] classicOS: datatype HEIC poza domyslna budowa (libaom
+From 026fd218eeed7fc5bf3fbb91f585cf14c22236f4 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 22:04:32 +0100
+Subject: [PATCH 2/6] AetherOS: datatype HEIC poza domyslna budowa (libaom
  niedostepny z GitHuba)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 02/16] classicOS: datatype HEIC poza domyslna budowa (libaom
  1 file changed, 2 insertions(+), 1 deletion(-)
 
 diff --git a/workbench/classes/datatypes/heic/mmakefile.src b/workbench/classes/datatypes/heic/mmakefile.src
-index 58dbb791..77843c3a 100644
+index 58dbb791..79b4066c 100644
 --- a/workbench/classes/datatypes/heic/mmakefile.src
 +++ b/workbench/classes/datatypes/heic/mmakefile.src
 @@ -4,7 +4,8 @@ include $(SRCDIR)/config/aros.cfg
@@ -17,7 +17,7 @@ index 58dbb791..77843c3a 100644
  #Q=
  
 -#MM- workbench-datatypes-complete: workbench-datatypes-heic
-+# classicOS: HEIC wyłączony (libaom tylko z storage.googleapis.com)
++# AetherOS: HEIC wyłączony (libaom tylko z storage.googleapis.com)
 +#MM- workbench-datatypes-heic-disabled : workbench-datatypes-heic
  #MM workbench-datatypes-heic : \
  #MM includes \

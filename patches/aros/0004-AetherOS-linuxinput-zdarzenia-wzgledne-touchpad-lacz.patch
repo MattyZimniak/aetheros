@@ -1,0 +1,279 @@
+From fb31edeff04e9d8b150dc5f1ed5aa07994820a84 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 22:04:32 +0100
+Subject: [PATCH 4/6] AetherOS: linuxinput - zdarzenia wzgledne, touchpad,
+ laczenie ruchu, priorytet ponizej input.device
+
+---
+ .../hidd/linuxinput/linuxinput_init.c         |  19 +++
+ .../hidd/linuxinput/linuxinput_inputtask.c    | 119 ++++++++++++++----
+ .../hidd/linuxinput/linuxinput_intern.h       |  10 ++
+ arch/all-linux/hidd/linuxinput/mouseclass.c   |   6 +
+ 4 files changed, 131 insertions(+), 23 deletions(-)
+
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_init.c b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+index 46e67d9e..dfc04d45 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_init.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+@@ -84,7 +84,12 @@ static VOID Enumerate_InputDevices(struct LinuxInput_staticdata *lsd)
+         read = Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGBIT(0, EV_MAX), &param,&ioerr);
+ 
+         if (read < 0)
++        {
++            /* AetherOS: skip this device (previously retried the same one forever) */
++            Hidd_UnixIO_CloseFile(lsd->unixio, fd, NULL);
++            i++;
+             continue;
++        }
+ 
+         eh = AllocVec(sizeof(struct EventHandler), MEMF_PUBLIC | MEMF_CLEAR);
+         eh->eventdev = fd;
+@@ -97,6 +102,20 @@ static VOID Enumerate_InputDevices(struct LinuxInput_staticdata *lsd)
+             D(bug("[LinuxInput] Found Keyboard\n"));
+         }
+ 
++        if ((param & (1 << EV_ABS)) && (param & (1 << EV_KEY)) && !(param & (1 << EV_REL)))
++        {
++            /* AetherOS: touchpad (absolute X/Y while a finger touches) */
++            struct input_absinfo ax;
++            if (Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGABS(ABS_X), &ax, &ioerr) >= 0 && ax.maximum > ax.minimum)
++            {
++                eh->capabilities |= CAP_MOUSE | CAP_TOUCHPAD;
++                /* the full pad width moves the pointer about 1600 pixels */
++                eh->scale_num = 1600;
++                eh->scale_den = ax.maximum - ax.minimum;
++                D(bug("[LinuxInput] Found Touchpad (X %d..%d)\n", ax.minimum, ax.maximum));
++            }
++        }
++
+         if ((param & (1 << EV_REL)) && (param& (1 << EV_KEY)))
+         {
+             /* Mouse */
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+index 2b8b8be2..941a5628 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+@@ -23,7 +23,10 @@
+ 
+ #include <linux/input.h>
+ 
+-#define INPUTTASK_PRIORITY      50
++/* AetherOS: below input.device (20). While AROS is busy (e.g. redrawing a dragged screen),
++   events gather in the kernel and are read as one batch, merged into a single move,
++   instead of queueing one full redraw per touchpad sample. */
++#define INPUTTASK_PRIORITY      10
+ 
+ #define INPUTTASK_STACKSIZE     (AROS_STACKSIZE)
+ #define INPUTTASK_NAME          "LinuxInput event task"
+@@ -52,40 +55,110 @@ static VOID HIDD_LinuxInput_HandleKbdEvent(struct EventHandler * eh, UBYTE scanC
+         HIDD_LinuxKbd_HandleEvent((OOP_Object *)eh->kbdhidd, scanCode);
+ }
+ 
+-static VOID process_input_event(struct input_event * event, struct EventHandler * eh)
++/* AetherOS: motion is accumulated and sent once per batch read from the device (and before
++   any button change), so a busy system gets one larger move instead of a growing queue */
++static VOID flush_motion(struct EventHandler *eh)
+ {
+-
+-    if (event->type == EV_REL)
++    if (eh->rel_x || eh->rel_y)
+     {
+         struct pHidd_Mouse_Event mouse_event;
+         mouse_event.button = vHidd_Mouse_NoButton;
+-        mouse_event.type = vHidd_Mouse_NoMotion;
++        mouse_event.type = vHidd_Mouse_Motion;
++        mouse_event.x = eh->rel_x;
++        mouse_event.y = eh->rel_y;
++        eh->rel_x = eh->rel_y = 0;
++        HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
++    }
++}
+ 
++static VOID process_input_event(struct input_event * event, struct EventHandler * eh)
++{
++
++    if (event->type == EV_REL)
++    {
++        /* AetherOS: REL_X and REL_Y of one report become one motion event; sent separately,
++           the later one (with the other axis 0) replaced the earlier one and motion was lost */
+         if (event->code == REL_X)
++            eh->rel_x += event->value;
++        else if (event->code == REL_Y)
++            eh->rel_y += event->value;
++        else if (event->code == REL_WHEEL)
+         {
+-            mouse_event.type = vHidd_Mouse_Motion;
+-            mouse_event.x = event->value;
+-            mouse_event.y = 0;
++            struct pHidd_Mouse_Event mouse_event;
++            mouse_event.button = vHidd_Mouse_NoButton;
++            flush_motion(eh);
++            mouse_event.type = vHidd_Mouse_WheelMotion;
++            mouse_event.x = 0;
++            mouse_event.y = -event->value;
++            HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
+         }
++    }
++
++    /* AetherOS: touchpad - finger movement while touching becomes relative motion,
++       a short tap without travel becomes a left click */
++    if (eh->capabilities & CAP_TOUCHPAD)
++    {
++        ULONG ms = (ULONG)(event->time.tv_sec * 1000 + event->time.tv_usec / 1000);
+ 
+-        if (event->code == REL_Y)
++        if (event->type == EV_ABS && event->code == ABS_X)
++            eh->pend_x = event->value, eh->have_pos |= 1;
++        else if (event->type == EV_ABS && event->code == ABS_Y)
++            eh->pend_y = event->value, eh->have_pos |= 2;
++        else if (event->type == EV_KEY && event->code == BTN_TOUCH)
+         {
+-            mouse_event.type = vHidd_Mouse_Motion;
+-            mouse_event.x = 0;
+-            mouse_event.y = event->value;
++            if (event->value)
++            {
++                eh->touching = TRUE;
++                eh->have_pos = 0;
++                eh->abs_x = eh->abs_y = -1;
++                eh->touch_start_ms = ms;
++                eh->touch_travel = 0;
++                eh->frac_x = eh->frac_y = 0;
++            }
++            else
++            {
++                eh->touching = FALSE;
++                if (ms - eh->touch_start_ms < 180 && eh->touch_travel < 12)
++                {
++                    flush_motion(eh);
++                    struct pHidd_Mouse_Event tap;
++                    tap.button = vHidd_Mouse_Button1;
++                    tap.x = tap.y = 0;
++                    tap.type = vHidd_Mouse_Press;
++                    HIDD_LinuxInput_HandleMouseEvent(eh, &tap);
++                    tap.type = vHidd_Mouse_Release;
++                    HIDD_LinuxInput_HandleMouseEvent(eh, &tap);
++                }
++            }
+         }
+-
+-        if (event->code == REL_WHEEL)
++        else if (event->type == EV_SYN && event->code == SYN_REPORT && eh->touching)
+         {
+-            mouse_event.type = vHidd_Mouse_WheelMotion;
+-            mouse_event.x = 0;
+-            mouse_event.y = -event->value;
++            LONG nx = (eh->have_pos & 1) ? eh->pend_x : eh->abs_x;
++            LONG ny = (eh->have_pos & 2) ? eh->pend_y : eh->abs_y;
++            LONG jump = eh->scale_den / 6;   /* more than 1/6 of the pad in one frame: another finger */
++            if (eh->abs_x >= 0 && eh->abs_y >= 0 && nx >= 0 && ny >= 0 &&
++                (nx - eh->abs_x < jump && eh->abs_x - nx < jump && ny - eh->abs_y < jump && eh->abs_y - ny < jump))
++            {
++                LONG dx = (nx - eh->abs_x) * eh->scale_num + eh->frac_x;
++                LONG dy = (ny - eh->abs_y) * eh->scale_num + eh->frac_y;
++                eh->frac_x = dx % eh->scale_den;
++                eh->frac_y = dy % eh->scale_den;
++                dx /= eh->scale_den;
++                dy /= eh->scale_den;
++                eh->rel_x += dx;
++                eh->rel_y += dy;
++                eh->touch_travel += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
++            }
++            if (nx >= 0 && ny >= 0 && eh->have_pos)
++            {
++                eh->abs_x = nx;
++                eh->abs_y = ny;
++            }
++            eh->have_pos = 0;
+         }
+-
+-        if (mouse_event.type != vHidd_Mouse_NoMotion)
+-            HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
+     }
+ 
++
+     if (event->type == EV_KEY )
+     {
+         struct pHidd_Mouse_Event mouse_event;
+@@ -99,6 +172,7 @@ static VOID process_input_event(struct input_event * event, struct EventHandler
+ 
+         if (mouse_event.button != vHidd_Mouse_NoButton)
+         {
++            flush_motion(eh);
+             mouse_event.type = event->value == 1 ? vHidd_Mouse_Press : vHidd_Mouse_Release;
+             HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
+         }
+@@ -127,8 +201,6 @@ static VOID inputtask_entry()
+     D(bug("INSIDE INPUT TASK\n"));
+     itp = *((struct inputtask_params *)FindTask(NULL)->tc_UserData);
+     eh = itp.eh;
+-    D(bug("in inputtask: lsd = %p\n", lsd));
+-    D(bug("FDS: %d\n", lsd->mousedev));
+ 
+     buff = AllocMem(BUFF_SIZE, MEMF_PUBLIC);
+     if (!buff)
+@@ -151,6 +223,7 @@ static VOID inputtask_entry()
+             process_input_event((struct input_event *)ptr, eh);
+             ptr += sizeof(struct input_event);
+         }
++        flush_motion(eh);
+     }
+ 
+     FreeMem(buff, BUFF_SIZE);
+@@ -226,7 +299,7 @@ VOID Init_LinuxInput_inputtask(struct EventHandler * eh)
+     p.eh = eh;
+     p.creator = FindTask(NULL);
+ 
+-    D(bug("init_input_task: p.lsd = %p, p.creator = %p\n", p.lsd, p.creator));
++    D(bug("init_input_task: creator = %p\n", p.creator));
+     
+     D(bug("SIGNALS ALLOCATED\n"));
+     
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+index 8a1d49e3..473e809a 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+@@ -91,6 +91,7 @@ struct LinuxMouse_data
+ #define CAP_NONE        (0)
+ #define CAP_KEYBOARD    (1<<0)
+ #define CAP_MOUSE       (1<<1)
++#define CAP_TOUCHPAD    (1<<2)    /* AetherOS: absolute touchpad turned into relative motion */
+ 
+ struct EventHandler
+ {
+@@ -101,6 +102,15 @@ struct EventHandler
+     OOP_Object      *mousehidd;
+     OOP_Object      *kbdhidd;
+     OOP_Object      *unixio;
++    LONG            rel_x, rel_y;   /* AetherOS: motion accumulated until SYN_REPORT */
++    /* AetherOS: touchpad state */
++    LONG            abs_x, abs_y;           /* last finger position (device units) */
++    LONG            pend_x, pend_y;         /* position reported in the current frame */
++    LONG            scale_num, scale_den;   /* device units -> pixels */
++    LONG            frac_x, frac_y;         /* sub-pixel remainder */
++    BOOL            touching, have_pos, moved_far;
++    ULONG           touch_start_ms;
++    LONG            touch_travel;
+ };
+ 
+ struct LinuxInput_staticdata
+diff --git a/arch/all-linux/hidd/linuxinput/mouseclass.c b/arch/all-linux/hidd/linuxinput/mouseclass.c
+index afa9e434..2a5ee388 100644
+--- a/arch/all-linux/hidd/linuxinput/mouseclass.c
++++ b/arch/all-linux/hidd/linuxinput/mouseclass.c
+@@ -85,6 +85,12 @@ VOID LinuxMouse__Root__Get(OOP_Class *cl, OOP_Object *o, struct pRoot_Get *msg)
+         case aoHidd_Mouse_RelativeCoords:
+             *msg->storage = TRUE;
+             return;
++
++        case aoHidd_Mouse_Extended:
++            /* AetherOS: plain (non-extended) events with relative deltas; left unanswered,
++               the subsystem used a stale value and treated deltas as absolute positions */
++            *msg->storage = FALSE;
++            return;
+         }
+     }
+     
+-- 
+2.43.0
+

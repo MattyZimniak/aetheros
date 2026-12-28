@@ -1,23 +1,19 @@
-From c62f4ede2612cf001b1e26c8ead598da72d0bb91 Mon Sep 17 00:00:00 2001
-From: classicOS <classicos@localhost>
-Date: Mon, 28 Dec 2026 21:03:39 +0100
-Subject: [PATCH 14/16] =?UTF-8?q?classicOS:=20kernel=20(hosted)=20?=
- =?UTF-8?q?=E2=80=94=20=C5=9Blad=20stosu=20w=20dzienniku=20przy=20pu=C5=82?=
- =?UTF-8?q?apce?=
-MIME-Version: 1.0
-Content-Type: text/plain; charset=UTF-8
-Content-Transfer-Encoding: 8bit
+From 01cf95572ed70d0615abce94e758fa322095a1f7 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 22:04:33 +0100
+Subject: [PATCH 6/6] AetherOS: kernel (hosted) - slad stosu w dzienniku przy
+ pulapce
 
 ---
  arch/all-unix/kernel/kernel.c | 14 ++++++++++++++
  1 file changed, 14 insertions(+)
 
 diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
-index b6223ec1..bc169a1b 100644
+index b6223ec1..fc35afee 100644
 --- a/arch/all-unix/kernel/kernel.c
 +++ b/arch/all-unix/kernel/kernel.c
 @@ -1,3 +1,4 @@
-+#define CLASSICOS_TRAP_BACKTRACE 1
++#define AETHEROS_TRAP_BACKTRACE 1
  /*
      Copyright (C) 1995-2026, The AROS Development Team. All rights reserved.
  
@@ -25,7 +21,7 @@ index b6223ec1..bc169a1b 100644
  
      bug("[KRN] Trap signal %d, SysBase %p, KernelBase %p\n", sig, SysBase, KernelBase);
      PRINT_SC(regs);
-+#if defined(__x86_64__) && defined(CLASSICOS_TRAP_BACKTRACE)
++#if defined(__x86_64__) && defined(AETHEROS_TRAP_BACKTRACE)
 +    {
 +        IPTR *fp = (IPTR *)FP(regs);
 +        struct Task *t = SysBase ? SysBase->ThisTask : NULL;

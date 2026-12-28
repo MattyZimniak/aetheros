@@ -1,11 +1,11 @@
 #!/bin/sh
-# classicOS — obraz testowy M1: jądro Linuksa + mały initramfs (AROSBootstrap jako /init) + partycja systemu AROS.
+# AetherOS — obraz testowy M1: jądro Linuksa + mały initramfs (AROSBootstrap jako /init) + partycja systemu AROS.
 # SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
 #
 # Wynik w image/:
 #   vmlinuz        jądro Ubuntu (generic)
 #   initrd.img     tylko AROSBootstrap (proces 1), loader i libc — reszta Linuksa jest niewidoczna dla AROS
-#   classicos-sys.img  ext4 z etykietą CLASSICOS_SYS, w środku katalog AROS (od M2: SFS przez hostdisk.device)
+#   aetheros-sys.img  ext4 z etykietą AETHEROS_SYS, w środku katalog AROS (od M2: SFS przez hostdisk.device)
 # Start w QEMU: scripts/run-qemu.sh
 set -eu
 
@@ -25,7 +25,7 @@ fi
 
 # initramfs: AROSBootstrap jako /init + biblioteki, których potrzebuje
 I=$W/initrd
-mkdir -p "$I/etc/classicos" "$I/lib/x86_64-linux-gnu" "$I/lib64" "$I/proc" "$I/sys" "$I/dev" "$I/run" "$I/tmp"
+mkdir -p "$I/etc/aetheros" "$I/lib/x86_64-linux-gnu" "$I/lib64" "$I/proc" "$I/sys" "$I/dev" "$I/run" "$I/tmp"
 cp "$AROS/boot/linux/AROSBootstrap" "$I/init"
 for l in libc.so.6 libm.so.6 libgcc_s.so.1; do cp -L "/lib/x86_64-linux-gnu/$l" "$I/lib/x86_64-linux-gnu/"; done
 cp -L /lib64/ld-linux-x86-64.so.2 "$I/lib64/"
@@ -42,7 +42,7 @@ case "${TARGET:-qemu}" in
     x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse"} ;;
     *)    MODS=${MODS:-"bochs psmouse"} ;;
 esac
-: > "$I/etc/classicos/modules"
+: > "$I/etc/aetheros/modules"
 mkdir -p "$I/lib/modules"
 # zależności w kolejności ładowania (modprobe --show-depends na rozpakowanym drzewie modułów)
 [ -f "$KMODS/$KVER/modules.dep" ] || depmod -b "$(dirname "$(dirname "$KMODS")")" "$KVER"
@@ -51,7 +51,7 @@ for m in $MODS; do
 done | awk '!s[$0]++' | while read -r f; do
     n=$(basename "$f" | sed 's/\.ko.*//')
     case "$f" in *.zst) zstd -qdc "$f" > "$I/lib/modules/$n.ko" ;; *) cp "$f" "$I/lib/modules/$n.ko" ;; esac
-    echo "/lib/modules/$n.ko" >> "$I/etc/classicos/modules"
+    echo "/lib/modules/$n.ko" >> "$I/etc/aetheros/modules"
 done
 (cd "$I" && find . | cpio -o -H newc --quiet | gzip -1 > "$OUT/initrd.img")
 
@@ -62,7 +62,7 @@ cp -a "$AROS" "$S/AROS"
 rm -rf "$S/AROS/Devs/Monitors/X11" "$S/AROS/Devs/Monitors/X11.info"
 C=$S/AROS/boot/linux/AROSBootstrap.conf
 grep -q linuxfbgfx "$C" || printf 'module boot/linux/Devs/Drivers/linuxfbgfx.hidd\nmodule boot/linux/Devs/Drivers/linuxinput.hidd\n' >> "$C"
-rm -f "$OUT/classicos-sys.img"
-truncate -s 1200M "$OUT/classicos-sys.img"
-mkfs.ext4 -q -L CLASSICOS_SYS -d "$S" "$OUT/classicos-sys.img"
+rm -f "$OUT/aetheros-sys.img"
+truncate -s 1200M "$OUT/aetheros-sys.img"
+mkfs.ext4 -q -L AETHEROS_SYS -d "$S" "$OUT/aetheros-sys.img"
 ls -la "$OUT"
