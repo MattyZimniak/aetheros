@@ -1,9 +1,9 @@
 #!/bin/sh
-# NewOS — przygotowanie źródeł do budowy AROS (linux-x86_64 hosted).
+# classicOS — przygotowanie źródeł do budowy AROS (linux-x86_64 hosted).
 # SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
 #
 # Pobiera wyłącznie z GitHuba i archiwum Ubuntu (serwery GNU bywają niedostępne):
-#  - AROS (przypięty commit) + łatki NewOS z patches/aros
+#  - AROS (przypięty commit) + łatki classicOS z patches/aros
 #  - external-sources AROS (lokalna pamięć podręczna zamiast cache://)
 #  - gcc 10.5.0 i binutils 2.38 z puli źródeł Ubuntu (oryginalne tarballe wydań)
 set -eu
@@ -19,9 +19,9 @@ if [ ! -d "$TOP/aros-src/.git" ]; then
     git clone https://github.com/aros-development-team/AROS.git "$TOP/aros-src"
 fi
 cd "$TOP/aros-src"
-git checkout -q -B newos "$AROS_COMMIT"
+git checkout -q -B classicos "$AROS_COMMIT"
 git submodule update --init --depth 1 --jobs 8
-git -c user.name=NewOS -c user.email=newos@localhost am -q "$TOP"/patches/aros/*.patch
+git -c user.name=classicOS -c user.email=classicos@localhost am -q "$TOP"/patches/aros/*.patch
 
 if [ ! -d "$TOP/extsrc/.git" ]; then
     git clone --depth 1 https://github.com/aros-development-team/external-sources.git "$TOP/extsrc"

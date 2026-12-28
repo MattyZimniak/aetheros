@@ -1,9 +1,9 @@
-# NewOS
+# classicOS
 
 AROS x86-64 na jądrze Linuksa: komputer startuje prosto do Workbencha, bez X11 i pulpitu Linuksa.
 Linux obsługuje sprzęt, AROS — wszystko, co widzi użytkownik. Wzorem API, zachowania i wyglądu jest AmigaOS 4.1.
 
-Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „NewOS — plan projektu”.
+Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „classicOS — plan projektu”.
 
 ## Stan
 
@@ -28,7 +28,7 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 | Katalog | Zawartość |
 | --- | --- |
 | `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`) |
-| `patches/aros/` | zmiany NewOS w drzewie AROS (gałąź `newos`) |
+| `patches/aros/` | zmiany classicOS w drzewie AROS (gałąź `newos`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
 
 ## Uruchomienie (M0)
