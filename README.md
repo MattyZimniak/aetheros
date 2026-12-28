@@ -28,6 +28,11 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   Ctrl albo Menu); działa też Ctrl + Alt + Delete. Klawisze obsługuje mały proces poza AROS, więc działają nawet
   po zawieszeniu AROS. Shutdown i Reboot z Wanderera/CLI wyłączają albo restartują komputer. Przed każdym z nich
   dane są zapisywane na dysk.
+- **M2.2 — dźwięk.** AHI gra przez `alsa.audio` (ALSA, bez PulseAudio/PipeWire) na pierwszej karcie
+  (`/etc/asound.conf` w initramfs: `plug` → `hw:0,0`). Proces 1 czeka na kartę HD Audio i odcisza wyjścia
+  (głośność 80%), karty są w dzienniku startu. W AROS zostają tylko tryby ALSA (sterowniki kart AROS nie mają
+  w trybie hosted dostępu do sprzętu). X280: `snd_hda_intel` + kodek Realtek i HDMI. Test w QEMU:
+  `-audiodev wav,id=snd0,path=out.wav -device intel-hda -device hda-duplex,audiodev=snd0`.
 
 ## Budowa (Ubuntu 24.04)
 

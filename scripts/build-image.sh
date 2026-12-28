@@ -29,6 +29,22 @@ mkdir -p "$I/etc/aetheros" "$I/lib/x86_64-linux-gnu" "$I/lib64" "$I/proc" "$I/sy
 cp "$AROS/boot/linux/AROSBootstrap" "$I/init"
 for l in libc.so.6 libm.so.6 libgcc_s.so.1; do cp -L "/lib/x86_64-linux-gnu/$l" "$I/lib/x86_64-linux-gnu/"; done
 cp -L /lib64/ld-linux-x86-64.so.2 "$I/lib64/"
+# dźwięk: alsa.audio (AHI) ładuje libasound przez hostlib; konfiguracja ALSA bez PulseAudio/PipeWire,
+# domyślne urządzenie = karta 0 przez wtyczkę plug (konwersja częstotliwości i formatu)
+cp -L /lib/x86_64-linux-gnu/libasound.so.2 "$I/lib/x86_64-linux-gnu/"
+mkdir -p "$I/usr/share/alsa"
+cp -a /usr/share/alsa/alsa.conf /usr/share/alsa/cards /usr/share/alsa/pcm /usr/share/alsa/ctl "$I/usr/share/alsa/" 2>/dev/null || true
+cat > "$I/etc/asound.conf" <<'EOA'
+# AetherOS: AROS (AHI) gra bezpośrednio na pierwszej karcie dźwiękowej
+pcm.!default {
+    type plug
+    slave.pcm "hw:0,0"
+}
+ctl.!default {
+    type hw
+    card 0
+}
+EOA
 # moduły jądra spoza wbudowanych (QEMU: bochs = sterownik DRM karty VGA, 32 bity na piksel);
 # KMODS = katalog z rozpakowanym linux-modules(-extra), MODS = lista nazw w kolejności ładowania
 KMODS=${KMODS:-$TOP/kernel-dl/root/lib/modules}
@@ -39,9 +55,12 @@ if [ ! -d "$KMODS/$KVER" ]; then
 fi
 # TARGET=qemu (bochs) albo x280 (Intel i915, NVMe, USB, touchpad/trackpoint przez psmouse)
 case "${TARGET:-qemu}" in
-    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse"} ;;
-    *)    MODS=${MODS:-"bochs psmouse"} ;;
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse"}
+          SND_MODS=${SND_MODS:-"snd_hda_intel snd_hda_codec_realtek snd_hda_codec_hdmi"} ;;
+    *)    MODS=${MODS:-"bochs psmouse"}
+          SND_MODS=${SND_MODS:-"snd_hda_intel snd_hda_codec_generic"} ;;
 esac
+MODS="$MODS $SND_MODS"
 : > "$I/etc/aetheros/modules"
 mkdir -p "$I/lib/modules"
 # zależności w kolejności ładowania (modprobe --show-depends na rozpakowanym drzewie modułów)
@@ -60,6 +79,8 @@ S=$W/sys
 mkdir -p "$S"
 cp -a "$AROS" "$S/AROS"
 rm -rf "$S/AROS/Devs/Monitors/X11" "$S/AROS/Devs/Monitors/X11.info"
+# AHI: tylko tryby ALSA — sterowniki kart (HD Audio, AC97…) w AROS hosted nie mają dostępu do sprzętu
+for m in "$S/AROS/Devs/AudioModes/"*; do [ "$(basename "$m")" = ALSA ] || rm -f "$m"; done
 C=$S/AROS/boot/linux/AROSBootstrap.conf
 grep -q linuxfbgfx "$C" || printf 'module boot/linux/Devs/Drivers/linuxfbgfx.hidd\nmodule boot/linux/Devs/Drivers/linuxinput.hidd\n' >> "$C"
 # partycje AROS (SFS przez hostdisk.device): proces 1 opisuje je w DEVS:DOSDrivers, a ten skrypt

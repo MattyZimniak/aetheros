@@ -1,0 +1,135 @@
+From 42c0415fd38fc6ec714e7321ef24204e5d8680aa Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 00:13:53 +0100
+Subject: [PATCH] =?UTF-8?q?AetherOS:=20d=C5=BAwi=C4=99k=20=E2=80=94=20czek?=
+ =?UTF-8?q?anie=20na=20kart=C4=99=20HD=20Audio=20i=20odciszenie=20wyj?=
+ =?UTF-8?q?=C5=9B=C4=87=20przed=20startem=20AROS?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 93 ++++++++++++++++++++++++
+ 1 file changed, 93 insertions(+)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index 7de6c640..4485816f 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -15,6 +15,7 @@
+ */
+ 
+ #include <dirent.h>
++#include <dlfcn.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <signal.h>
+@@ -504,6 +505,97 @@ static void system_keys_watcher(void)
+     }
+ }
+ 
++/*
++ * Dźwięk: sterownik HD Audio rejestruje kartę dopiero po sprawdzeniu kodeków, w tle. AROS otwiera
++ * ALSA (alsa.audio) już przy starcie (AUDIO:), a karta, której wtedy nie było, nie pojawi się mu później —
++ * czekamy na nią do 3 s, gdy sterownik dźwięku jest załadowany. Karty trafiają do dziennika startu.
++ */
++/*
++ * Bez alsactl/PipeWire wyjścia karty bywają po starcie wyciszone. Jak „alsactl init”: włączamy przełączniki
++ * odtwarzania i ustawiamy głośność wyjść na 80% (AHI zmienia potem tylko „Master”). Mikrofony bez zmian.
++ */
++static void unmute_sound(void)
++{
++    void *h = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
++    if (!h)
++        return;
++#define SYM(r, name, args) r (*name) args = dlsym(h, #name)
++    SYM(int, snd_mixer_open, (void **, int));
++    SYM(int, snd_mixer_attach, (void *, const char *));
++    SYM(int, snd_mixer_selem_register, (void *, void *, void *));
++    SYM(int, snd_mixer_load, (void *));
++    SYM(int, snd_mixer_close, (void *));
++    SYM(void *, snd_mixer_first_elem, (void *));
++    SYM(void *, snd_mixer_elem_next, (void *));
++    SYM(const char *, snd_mixer_selem_get_name, (void *));
++    SYM(int, snd_mixer_selem_has_playback_switch, (void *));
++    SYM(int, snd_mixer_selem_has_playback_volume, (void *));
++    SYM(int, snd_mixer_selem_set_playback_switch_all, (void *, int));
++    SYM(int, snd_mixer_selem_get_playback_volume_range, (void *, long *, long *));
++    SYM(int, snd_mixer_selem_set_playback_volume_all, (void *, long));
++#undef SYM
++    void *mix = NULL;
++    if (!snd_mixer_open || !snd_mixer_attach || !snd_mixer_selem_register || !snd_mixer_load ||
++        !snd_mixer_close || !snd_mixer_first_elem || !snd_mixer_elem_next || !snd_mixer_selem_get_name ||
++        !snd_mixer_selem_has_playback_switch || !snd_mixer_selem_has_playback_volume ||
++        !snd_mixer_selem_set_playback_switch_all || !snd_mixer_selem_get_playback_volume_range ||
++        !snd_mixer_selem_set_playback_volume_all || snd_mixer_open(&mix, 0) < 0)
++        goto out;
++    if (snd_mixer_attach(mix, "default") < 0 || snd_mixer_selem_register(mix, NULL, NULL) < 0 ||
++        snd_mixer_load(mix) < 0)
++    {
++        snd_mixer_close(mix);
++        goto out;
++    }
++    for (void *e = snd_mixer_first_elem(mix); e; e = snd_mixer_elem_next(e))
++    {
++        const char *name = snd_mixer_selem_get_name(e);
++        long lo, hi;
++        if (!name || strstr(name, "Mic") || strstr(name, "Capture") || strstr(name, "Beep"))
++            continue;
++        if (snd_mixer_selem_has_playback_switch(e))
++            snd_mixer_selem_set_playback_switch_all(e, 1);
++        if (snd_mixer_selem_has_playback_volume(e) &&
++            snd_mixer_selem_get_playback_volume_range(e, &lo, &hi) >= 0 && hi > lo)
++            snd_mixer_selem_set_playback_volume_all(e, lo + (hi - lo) * 8 / 10);
++    }
++    snd_mixer_close(mix);
++out:
++    dlclose(h);
++}
++
++static void settle_sound(void)
++{
++    struct stat st;
++    char line[256];
++    int n = 0;
++    FILE *f;
++
++    if (stat("/sys/module/snd_hda_intel", &st) && stat("/sys/module/snd_sof", &st))
++        return;
++    for (int i = 0; i < 30 && stat("/dev/snd/controlC0", &st); i++)
++    {
++        struct timespec ts = { 0, 100 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++    }
++    f = fopen("/proc/asound/cards", "r");
++    if (f)
++    {
++        while (fgets(line, sizeof(line), f))
++            if (line[0] == ' ' && line[1] >= '0' && line[1] <= '9')
++            {
++                line[strcspn(line, "\n")] = 0;
++                say("dźwięk:%s", line);
++                n++;
++            }
++        fclose(f);
++    }
++    if (!n)
++        say("dźwięk: brak karty");
++    else
++        unmute_sound();
++}
++
+ int aetheros_pid1_setup(void)
+ {
+     struct sigaction sa;
+@@ -540,6 +632,7 @@ int aetheros_pid1_setup(void)
+     setup_partitions();
+     settle_input();
+     system_keys_watcher();
++    settle_sound();
+     prepare_display();
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+-- 
+2.43.0
+
