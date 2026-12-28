@@ -1,0 +1,31 @@
+From cc94fe6f01ed6df710fbf79c783763a21b2609cd Mon Sep 17 00:00:00 2001
+From: NewOS <newos@localhost>
+Date: Mon, 28 Dec 2026 17:28:34 +0100
+Subject: [PATCH] =?UTF-8?q?NewOS:=20datatype=20HEIC=20poza=20domy=C5=9Bln?=
+ =?UTF-8?q?=C4=85=20budow=C4=85=20(libaom=20niedost=C4=99pny=20z=20GitHuba?=
+ =?UTF-8?q?)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ workbench/classes/datatypes/heic/mmakefile.src | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/workbench/classes/datatypes/heic/mmakefile.src b/workbench/classes/datatypes/heic/mmakefile.src
+index 58dbb791..f6c9040a 100644
+--- a/workbench/classes/datatypes/heic/mmakefile.src
++++ b/workbench/classes/datatypes/heic/mmakefile.src
+@@ -4,7 +4,8 @@ include $(SRCDIR)/config/aros.cfg
+ 
+ #Q=
+ 
+-#MM- workbench-datatypes-complete: workbench-datatypes-heic
++# NewOS: HEIC wyłączony (libaom tylko z storage.googleapis.com)
++#MM- workbench-datatypes-heic-disabled : workbench-datatypes-heic
+ #MM workbench-datatypes-heic : \
+ #MM includes \
+ #MM linklibs \
+-- 
+2.43.0
+

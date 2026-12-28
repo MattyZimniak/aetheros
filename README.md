@@ -7,13 +7,15 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ne
 
 ## Stan
 
-- **M0 — środowisko (w toku):** budowa AROS linux-x86_64 hosted z przypiętego commita.
+- **M0 — środowisko: gotowe.** AROS linux-x86_64 hosted (ABI v1) buduje się z przypiętego commita
+  i startuje do Workbencha (Wanderer) w oknie X11 — `docs/m0-workbench-hosted.png`.
+- **M1 — start bez pulpitu:** następny etap (DRM/KMS, evdev, AROS jako proces 1).
 
 ## Budowa (Ubuntu 24.04)
 
 ```
 sudo apt install build-essential bison flex texinfo gperf libpng-dev netpbm python3-mako \
-     libx11-dev libxext-dev libsdl1.2-dev libgl-dev autoconf automake libtool lzip patch curl git
+     libx11-dev libxext-dev libsdl1.2-dev libgl-dev autoconf automake libtool lzip patch curl git gawk
 scripts/bootstrap-sources.sh
 scripts/build-hosted.sh
 ```
@@ -25,9 +27,15 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 
 | Katalog | Zawartość |
 | --- | --- |
-| `scripts/` | przygotowanie źródeł, budowa |
+| `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`) |
 | `patches/aros/` | zmiany NewOS w drzewie AROS (gałąź `newos`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
+
+## Uruchomienie (M0)
+
+```
+cd build-hosted/bin/linux-x86_64/AROS && ./boot/linux/AROSBootstrap
+```
 
 ## Licencja
 

@@ -20,6 +20,7 @@ if [ ! -d "$TOP/aros-src/.git" ]; then
 fi
 cd "$TOP/aros-src"
 git checkout -q -B newos "$AROS_COMMIT"
+git submodule update --init --depth 1 --jobs 8
 git -c user.name=NewOS -c user.email=newos@localhost am -q "$TOP"/patches/aros/*.patch
 
 if [ ! -d "$TOP/extsrc/.git" ]; then
@@ -40,6 +41,25 @@ if [ ! -f glu-9.0.3.tar.gz ]; then
     t=$(mktemp -d)
     tar -xJf "$TOP/extsrc/glu-9.0.2.tar.xz" -C "$t" && mv "$t/glu-9.0.2" "$t/glu-9.0.3"
     tar -czf glu-9.0.3.tar.gz -C "$t" glu-9.0.3 && rm -rf "$t"
+fi
+# Biblioteki, których serwery bywają niedostępne (SourceForge, archives.boost.io, storage.googleapis.com):
+# te same wydania z oficjalnych repozytoriów na GitHubie, przepakowane pod nazwy, których szuka AROS.
+R=$TOP/scripts/gh-repack.sh
+$R https://github.com/freetype/freetype/archive/refs/tags/VER-2-15-0.tar.gz freetype-2.15.0
+$R https://github.com/pnggroup/libpng/archive/refs/tags/v1.6.59.tar.gz libpng-1.6.59
+$R https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz boost_1_92_0
+$R https://github.com/webmproject/libwebp/archive/refs/tags/v1.6.0.tar.gz libwebp-1.6.0
+# Czcionki Noto: AROS bierze je przez raw.githubusercontent.com — tu przez git, tylko potrzebne pliki
+G=$TOP/scripts/git-file.sh
+[ -f noto-cjk-Sans2.004/NotoSansCJK-Regular.ttc ] || \
+    $G https://github.com/notofonts/noto-cjk.git Sans2.004 noto-cjk-Sans2.004 Sans/OTC/NotoSansCJK-Regular.ttc LICENSE
+[ -f noto-emoji-v2.051/NotoColorEmoji.ttf ] || \
+    $G https://github.com/googlefonts/noto-emoji.git v2.051 noto-emoji-v2.051 fonts/NotoColorEmoji.ttf LICENSE
+M=noto-monoemoji-8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5
+if [ ! -f "$M/NotoEmoji%5Bwght%5D.ttf" ]; then
+    $G https://github.com/google/fonts.git 8b0a1d0f5983c89bc2b93f1b5fb55f9e252744b5 "$M" \
+        "ofl/notoemoji/NotoEmoji[wght].ttf" ofl/notoemoji/OFL.txt
+    cp "$M/NotoEmoji[wght].ttf" "$M/NotoEmoji%5Bwght%5D.ttf"
 fi
 # genctbl pobiera dane Unicode z unicode.org — bierzemy kopie z external-sources
 cp -f "$TOP/extsrc/UnicodeData.txt" "$TOP/extsrc/SpecialCasing.txt" .
