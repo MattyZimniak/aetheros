@@ -62,6 +62,21 @@ cp -a "$AROS" "$S/AROS"
 rm -rf "$S/AROS/Devs/Monitors/X11" "$S/AROS/Devs/Monitors/X11.info"
 C=$S/AROS/boot/linux/AROSBootstrap.conf
 grep -q linuxfbgfx "$C" || printf 'module boot/linux/Devs/Drivers/linuxfbgfx.hidd\nmodule boot/linux/Devs/Drivers/linuxinput.hidd\n' >> "$C"
+# partycje AROS (SFS przez hostdisk.device): proces 1 opisuje je w DEVS:DOSDrivers, a ten skrypt
+# formatuje pustą partycję przy pierwszym starcie (znacznik S:AetherOS-Format-<URZĄDZENIE> od procesu 1)
+printf '\r' > "$S/AROS/S/AetherOS-Return"
+cat > "$S/AROS/S/AetherOS-Startup" <<'EOS'
+; AetherOS: partycje AROS na dysku komputera (partycja GPT AETHEROS_DH1 = urządzenie DH1:)
+; DH1: = wolumin Work (pierwsze formatowanie tylko pustej partycji: znacznik zakłada proces 1)
+If EXISTS "S:AetherOS-Format-DH1"
+    SYS:System/Format <S:AetherOS-Return DRIVE=DH1: NAME=Work QUICK >S:AetherOS-Format.log
+    If NOT WARN
+        Delete "S:AetherOS-Format-DH1" QUIET
+    EndIf
+EndIf
+EOS
+SSEQ=$S/AROS/S/Startup-Sequence
+grep -q AetherOS-Startup "$SSEQ" || sed -i '/^Mount >NIL: "DEVS:DOSDrivers/a If EXISTS "S:AetherOS-Startup"\n    Execute "S:AetherOS-Startup"\nEndIf' "$SSEQ"
 rm -f "$OUT/aetheros-sys.img"
 truncate -s 1200M "$OUT/aetheros-sys.img"
 mkfs.ext4 -q -L AETHEROS_SYS -d "$S" "$OUT/aetheros-sys.img"

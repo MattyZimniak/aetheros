@@ -17,6 +17,12 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   kursora (np. bochs w QEMU), wskaźnik jest rysowany programowo jak wcześniej. Wynik wyboru zapisuje się
   w `aetheros-hwcursor.txt` obok dziennika startu na partycji systemu. Test w QEMU:
   `OUT=image-virtio MODS="virtio_gpu psmouse" scripts/build-image.sh`, potem QEMU z `-vga none -device virtio-vga`.
+- **M2.1 — partycja AROS: DH1: (wolumin Work, SFS).** Partycja GPT o nazwie `AETHEROS_<NAZWA>` staje się
+  urządzeniem DOS `<NAZWA>:` przez `hostdisk.device` i `sfs-handler`. Proces 1 robi tylko to, czego AROS nie wie:
+  dowiązanie `/dev/aetheros/<nazwa>` i mountlista z rozmiarem w `DEVS:DOSDrivers/<NAZWA>`. Pusta partycja dostaje
+  znacznik i `S:AetherOS-Startup` formatuje ją raz, przy pierwszym starcie (tylko gdy jej początek to same zera).
+  Inne dyski komputera (np. dysk NVMe z innym systemem) nie są dotykane. Obraz USB ma DH1: o rozmiarze 1 GB
+  (`WORK_MB=`). Linux zapisuje dane na dysk najpóźniej po około sekundzie.
 
 ## Budowa (Ubuntu 24.04)
 
