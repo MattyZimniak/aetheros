@@ -12,8 +12,8 @@ set -eu
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 OUT=$TOP/image-usb
 TARGET=${TARGET:-x280}
-# psmouse w trybie względnym (touchpad i TrackPoint jak zwykła mysz) — linuxinput.hidd obsługuje na razie tylko ruch względny
-CMDLINE=${CMDLINE:-"quiet loglevel=3 psmouse.proto=imps psmouse.synaptics_intertouch=0 i915.fastboot=1"}
+# touchpad: Synaptics przez SMBus (RMI4) albo Elan/I2C-HID; linuxinput.hidd zamienia położenie palca na ruch
+CMDLINE=${CMDLINE:-"quiet loglevel=3 i915.fastboot=1"}
 
 OUT=$OUT TARGET=$TARGET "$TOP/scripts/build-image.sh" >/dev/null
 

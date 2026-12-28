@@ -39,7 +39,7 @@ if [ ! -d "$KMODS/$KVER" ]; then
 fi
 # TARGET=qemu (bochs) albo x280 (Intel i915, NVMe, USB, touchpad/trackpoint przez psmouse)
 case "${TARGET:-qemu}" in
-    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic psmouse"} ;;
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse"} ;;
     *)    MODS=${MODS:-"bochs psmouse"} ;;
 esac
 : > "$I/etc/classicos/modules"

@@ -1,0 +1,162 @@
+From ef98eb9ed4c570377d6baf381c1f3d36ea6f5a6f Mon Sep 17 00:00:00 2001
+From: classicOS <classicos@localhost>
+Date: Mon, 28 Dec 2026 19:56:42 +0100
+Subject: [PATCH 8/9] =?UTF-8?q?classicOS:=20linuxinput=20=E2=80=94=20mysz?=
+ =?UTF-8?q?=20zg=C5=82asza=20zdarzenia=20wzgl=C4=99dne=20(nie=20rozszerzon?=
+ =?UTF-8?q?e),=20obs=C5=82uga=20touchpada=20(po=C5=82o=C5=BCenie=20palca?=
+ =?UTF-8?q?=20->=20ruch,=20stukni=C4=99cie=20=3D=20klik)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../hidd/linuxinput/linuxinput_init.c         | 14 +++++
+ .../hidd/linuxinput/linuxinput_inputtask.c    | 61 +++++++++++++++++++
+ .../hidd/linuxinput/linuxinput_intern.h       |  9 +++
+ arch/all-linux/hidd/linuxinput/mouseclass.c   |  6 ++
+ 4 files changed, 90 insertions(+)
+
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_init.c b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+index 7cc31dd4..bc1048e1 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_init.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+@@ -102,6 +102,20 @@ static VOID Enumerate_InputDevices(struct LinuxInput_staticdata *lsd)
+             D(bug("[LinuxInput] Found Keyboard\n"));
+         }
+ 
++        if ((param & (1 << EV_ABS)) && (param & (1 << EV_KEY)) && !(param & (1 << EV_REL)))
++        {
++            /* classicOS: touchpad (absolute X/Y while a finger touches) */
++            struct input_absinfo ax;
++            if (Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGABS(ABS_X), &ax, &ioerr) >= 0 && ax.maximum > ax.minimum)
++            {
++                eh->capabilities |= CAP_MOUSE | CAP_TOUCHPAD;
++                /* the full pad width moves the pointer about 1600 pixels */
++                eh->scale_num = 1600;
++                eh->scale_den = ax.maximum - ax.minimum;
++                D(bug("[LinuxInput] Found Touchpad (X %d..%d)\n", ax.minimum, ax.maximum));
++            }
++        }
++
+         if ((param & (1 << EV_REL)) && (param& (1 << EV_KEY)))
+         {
+             /* Mouse */
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+index c629bfed..5d1ef561 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+@@ -74,6 +74,67 @@ static VOID process_input_event(struct input_event * event, struct EventHandler
+         }
+     }
+ 
++    /* classicOS: touchpad - finger movement while touching becomes relative motion,
++       a short tap without travel becomes a left click */
++    if (eh->capabilities & CAP_TOUCHPAD)
++    {
++        ULONG ms = (ULONG)(event->time.tv_sec * 1000 + event->time.tv_usec / 1000);
++
++        if (event->type == EV_ABS && event->code == ABS_X)
++            eh->pend_x = event->value, eh->have_pos |= 1;
++        else if (event->type == EV_ABS && event->code == ABS_Y)
++            eh->pend_y = event->value, eh->have_pos |= 2;
++        else if (event->type == EV_KEY && event->code == BTN_TOUCH)
++        {
++            if (event->value)
++            {
++                eh->touching = TRUE;
++                eh->have_pos = 0;
++                eh->abs_x = eh->abs_y = -1;
++                eh->touch_start_ms = ms;
++                eh->touch_travel = 0;
++                eh->frac_x = eh->frac_y = 0;
++            }
++            else
++            {
++                eh->touching = FALSE;
++                if (ms - eh->touch_start_ms < 180 && eh->touch_travel < 12)
++                {
++                    struct pHidd_Mouse_Event tap;
++                    tap.button = vHidd_Mouse_Button1;
++                    tap.x = tap.y = 0;
++                    tap.type = vHidd_Mouse_Press;
++                    HIDD_LinuxInput_HandleMouseEvent(eh, &tap);
++                    tap.type = vHidd_Mouse_Release;
++                    HIDD_LinuxInput_HandleMouseEvent(eh, &tap);
++                }
++            }
++        }
++        else if (event->type == EV_SYN && event->code == SYN_REPORT && eh->touching)
++        {
++            LONG nx = (eh->have_pos & 1) ? eh->pend_x : eh->abs_x;
++            LONG ny = (eh->have_pos & 2) ? eh->pend_y : eh->abs_y;
++            if (eh->abs_x >= 0 && eh->abs_y >= 0 && nx >= 0 && ny >= 0)
++            {
++                LONG dx = (nx - eh->abs_x) * eh->scale_num + eh->frac_x;
++                LONG dy = (ny - eh->abs_y) * eh->scale_num + eh->frac_y;
++                eh->frac_x = dx % eh->scale_den;
++                eh->frac_y = dy % eh->scale_den;
++                dx /= eh->scale_den;
++                dy /= eh->scale_den;
++                eh->rel_x += dx;
++                eh->rel_y += dy;
++                eh->touch_travel += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
++            }
++            if (nx >= 0 && ny >= 0 && eh->have_pos)
++            {
++                eh->abs_x = nx;
++                eh->abs_y = ny;
++            }
++            eh->have_pos = 0;
++        }
++    }
++
+     if (event->type == EV_SYN && event->code == SYN_REPORT && (eh->rel_x || eh->rel_y))
+     {
+         struct pHidd_Mouse_Event mouse_event;
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+index 9233864c..a4b9a2d1 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+@@ -91,6 +91,7 @@ struct LinuxMouse_data
+ #define CAP_NONE        (0)
+ #define CAP_KEYBOARD    (1<<0)
+ #define CAP_MOUSE       (1<<1)
++#define CAP_TOUCHPAD    (1<<2)    /* classicOS: absolute touchpad turned into relative motion */
+ 
+ struct EventHandler
+ {
+@@ -102,6 +103,14 @@ struct EventHandler
+     OOP_Object      *kbdhidd;
+     OOP_Object      *unixio;
+     LONG            rel_x, rel_y;   /* classicOS: motion accumulated until SYN_REPORT */
++    /* classicOS: touchpad state */
++    LONG            abs_x, abs_y;           /* last finger position (device units) */
++    LONG            pend_x, pend_y;         /* position reported in the current frame */
++    LONG            scale_num, scale_den;   /* device units -> pixels */
++    LONG            frac_x, frac_y;         /* sub-pixel remainder */
++    BOOL            touching, have_pos, moved_far;
++    ULONG           touch_start_ms;
++    LONG            touch_travel;
+ };
+ 
+ struct LinuxInput_staticdata
+diff --git a/arch/all-linux/hidd/linuxinput/mouseclass.c b/arch/all-linux/hidd/linuxinput/mouseclass.c
+index afa9e434..e0c58f98 100644
+--- a/arch/all-linux/hidd/linuxinput/mouseclass.c
++++ b/arch/all-linux/hidd/linuxinput/mouseclass.c
+@@ -85,6 +85,12 @@ VOID LinuxMouse__Root__Get(OOP_Class *cl, OOP_Object *o, struct pRoot_Get *msg)
+         case aoHidd_Mouse_RelativeCoords:
+             *msg->storage = TRUE;
+             return;
++
++        case aoHidd_Mouse_Extended:
++            /* classicOS: plain (non-extended) events with relative deltas; left unanswered,
++               the subsystem used a stale value and treated deltas as absolute positions */
++            *msg->storage = FALSE;
++            return;
+         }
+     }
+     
+-- 
+2.43.0
+
