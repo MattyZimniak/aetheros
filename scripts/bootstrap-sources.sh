@@ -35,6 +35,12 @@ fi
 if [ ! -f binutils-2.38.tar.gz ]; then
     curl -fL "$UBUNTU/b/binutils/binutils_2.38.orig.tar.xz" | xz -dc | gzip -1 > binutils-2.38.tar.gz
 fi
+# GLU: AROS chce 9.0.3 z archive.mesa3d.org; external-sources ma 9.0.2, a łatka AROS pasuje do obu
+if [ ! -f glu-9.0.3.tar.gz ]; then
+    t=$(mktemp -d)
+    tar -xJf "$TOP/extsrc/glu-9.0.2.tar.xz" -C "$t" && mv "$t/glu-9.0.2" "$t/glu-9.0.3"
+    tar -czf glu-9.0.3.tar.gz -C "$t" glu-9.0.3 && rm -rf "$t"
+fi
 # genctbl pobiera dane Unicode z unicode.org — bierzemy kopie z external-sources
 cp -f "$TOP/extsrc/UnicodeData.txt" "$TOP/extsrc/SpecialCasing.txt" .
 
