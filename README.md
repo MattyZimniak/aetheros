@@ -40,6 +40,16 @@ scripts/build-image.sh     # jądro Ubuntu, initramfs z AROSBootstrap jako /init
 scripts/run-qemu.sh
 ```
 
+## Pendrive do testu na sprzęcie (X280)
+
+```
+scripts/build-usb.sh       # image-usb/classicos-usb.img: ESP z UKI (jądro+initramfs+parametry) + CLASSICOS_SYS
+sudo dd if=image-usb/classicos-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
+```
+
+Secure Boot musi być wyłączony. Dziennik startu (log jądra i AROS) zapisuje się na partycji systemu
+jako `classicos-boot.log` (w AROS: `System:classicos-boot.log`).
+
 ## Uruchomienie w oknie (M0)
 
 ```

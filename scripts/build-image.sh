@@ -11,7 +11,7 @@ set -eu
 
 TOP=$(cd "$(dirname "$0")/.." && pwd)
 AROS=$TOP/build-hosted/bin/linux-x86_64/AROS
-OUT=$TOP/image
+OUT=${OUT:-$TOP/image}
 KVER=${KVER:-$(apt-cache depends linux-image-generic | grep -oE 'linux-image-[0-9][^ ]*generic' | head -1 | sed 's/linux-image-//')}
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
@@ -37,14 +37,21 @@ if [ ! -d "$KMODS/$KVER" ]; then
         apt-get download "linux-modules-$KVER" "linux-modules-extra-$KVER" >/dev/null 2>&1 &&
         for d in linux-modules-*"$KVER"*.deb; do dpkg-deb -x "$d" root; done)
 fi
-MODS=${MODS:-"ttm drm_ttm_helper drm_vram_helper bochs psmouse"}
+# TARGET=qemu (bochs) albo x280 (Intel i915, NVMe, USB, touchpad/trackpoint przez psmouse)
+case "${TARGET:-qemu}" in
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic psmouse"} ;;
+    *)    MODS=${MODS:-"bochs psmouse"} ;;
+esac
 : > "$I/etc/classicos/modules"
 mkdir -p "$I/lib/modules"
+# zależności w kolejności ładowania (modprobe --show-depends na rozpakowanym drzewie modułów)
+[ -f "$KMODS/$KVER/modules.dep" ] || depmod -b "$(dirname "$(dirname "$KMODS")")" "$KVER"
 for m in $MODS; do
-    f=$(find "$KMODS" -name "$m.ko*" | head -1)
-    [ -n "$f" ] || { echo "brak modułu $m" >&2; continue; }
-    case "$f" in *.zst) zstd -qdc "$f" > "$I/lib/modules/$m.ko" ;; *) cp "$f" "$I/lib/modules/$m.ko" ;; esac
-    echo "/lib/modules/$m.ko" >> "$I/etc/classicos/modules"
+    modprobe -d "$(dirname "$(dirname "$KMODS")")" -S "$KVER" --show-depends "$m" | awk '/^insmod/{print $2}'
+done | awk '!s[$0]++' | while read -r f; do
+    n=$(basename "$f" | sed 's/\.ko.*//')
+    case "$f" in *.zst) zstd -qdc "$f" > "$I/lib/modules/$n.ko" ;; *) cp "$f" "$I/lib/modules/$n.ko" ;; esac
+    echo "/lib/modules/$n.ko" >> "$I/etc/classicos/modules"
 done
 (cd "$I" && find . | cpio -o -H newc --quiet | gzip -1 > "$OUT/initrd.img")
 

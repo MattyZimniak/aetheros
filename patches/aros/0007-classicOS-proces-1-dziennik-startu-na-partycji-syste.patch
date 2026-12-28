@@ -1,0 +1,77 @@
+From 5a587f76ea45474323752044e5ad232a48d448ba Mon Sep 17 00:00:00 2001
+From: classicOS <classicos@localhost>
+Date: Mon, 28 Dec 2026 19:18:14 +0100
+Subject: [PATCH 7/7] =?UTF-8?q?classicOS:=20proces=201=20=E2=80=94=20dzien?=
+ =?UTF-8?q?nik=20startu=20na=20partycji=20systemu=20(classicos-boot.log),?=
+ =?UTF-8?q?=20montowanie=20przed=20konfiguracj=C4=85=20ekranu?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/bootstrap/classicos_pid1.c | 33 ++++++++++++++++++++---
+ 1 file changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/classicos_pid1.c b/arch/all-linux/bootstrap/classicos_pid1.c
+index 104df403..d0115cf3 100644
+--- a/arch/all-linux/bootstrap/classicos_pid1.c
++++ b/arch/all-linux/bootstrap/classicos_pid1.c
+@@ -24,6 +24,7 @@
+ #include <linux/fb.h>
+ #include <linux/kd.h>
+ #include <sys/ioctl.h>
++#include <sys/klog.h>
+ #include <sys/mount.h>
+ #include <sys/reboot.h>
+ #include <sys/stat.h>
+@@ -227,6 +228,31 @@ static void prepare_display(void)
+     close(fd);
+ }
+ 
++/* Dziennik startu na partycji systemu (/classicos/classicos-boot.log, w AROS: System:classicos-boot.log):
++   log jądra z chwili startu, a potem wszystko, co AROS i init piszą na stderr/stdout. Po wejściu w tryb
++   graficzny konsola i tak nie jest widoczna, a plik da się przeczytać z innego komputera. */
++static void start_log(void)
++{
++    int fd = open(SYSMNT "/classicos-boot.log", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++    if (fd < 0)
++        return;
++    int len = klogctl(10 /* SYSLOG_ACTION_SIZE_BUFFER */, NULL, 0);
++    if (len > 0)
++    {
++        char *buf = malloc(len);
++        if (buf)
++        {
++            int n = klogctl(3 /* SYSLOG_ACTION_READ_ALL */, buf, len);
++            if (n > 0 && write(fd, buf, n) < 0) { }
++            free(buf);
++        }
++    }
++    dup2(fd, 1);
++    dup2(fd, 2);
++    close(fd);
++    setvbuf(stdout, NULL, _IOLBF, 0);
++}
++
+ static void power_off(void)
+ {
+     sync();
+@@ -262,11 +288,12 @@ int classicos_pid1_setup(void)
+     sigaction(SIGCHLD, &sa, NULL);
+ 
+     load_modules();
+-    settle_input();
+-    prepare_display();
+-
+     if (mount_system())
+         return -1;
++    if (!cmdline_arg("classicos.nolog", (char[8]){0}, 8))
++        start_log();
++    settle_input();
++    prepare_display();
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+         say("brak katalogu AROS na partycji systemu");
+-- 
+2.43.0
+
