@@ -11,7 +11,12 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   i startuje do Workbencha (Wanderer) w oknie X11 — `docs/m0-workbench-hosted.png`.
 - **M1 — start bez pulpitu: działa w QEMU.** Jądro Linuksa → AROS jako proces 1 → Workbench na pełnym ekranie
   przez `/dev/fb0` (DRM, 32 bity), mysz i klawiatura przez evdev, bez X11 — `docs/m1-qemu-workbench.png`.
-  Do zrobienia: test na ThinkPadzie X280 (i915, touchpad), naprawa nakładki kursora CursorFB.
+  Na ThinkPadzie X280 startuje do Workbencha w około sekundę; klawiatura, mysz i przeciąganie ekranu działają.
+- **Sprzętowy kursor (DRM).** Wskaźnik myszy leży na płaszczyźnie kursora karty (`/dev/dri/card0`),
+  więc AROS nie musi go zasłaniać i rysować przy każdej operacji graficznej. Gdy sterownik nie ma płaszczyzny
+  kursora (np. bochs w QEMU), wskaźnik jest rysowany programowo jak wcześniej. Wynik wyboru zapisuje się
+  w `aetheros-hwcursor.txt` obok dziennika startu na partycji systemu. Test w QEMU:
+  `OUT=image-virtio MODS="virtio_gpu psmouse" scripts/build-image.sh`, potem QEMU z `-vga none -device virtio-vga`.
 
 ## Budowa (Ubuntu 24.04)
 

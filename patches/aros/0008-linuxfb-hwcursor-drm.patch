@@ -1,0 +1,458 @@
+From 6a63205a3ed9512069e9d00fb2f566579432ae93 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 23:00:21 +0100
+Subject: [PATCH] =?UTF-8?q?linuxfb:=20sprz=C4=99towy=20kursor=20na=20p?=
+ =?UTF-8?q?=C5=82aszczy=C5=BAnie=20kursora=20DRM=20(AetherOS)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/hidd/linuxfb/linuxfbgfx.conf   |   3 +
+ .../hidd/linuxfb/linuxfbgfx_displayclass.c    |  48 +++
+ .../hidd/linuxfb/linuxfbgfx_hiddclass.c       |   6 +
+ .../hidd/linuxfb/linuxfbgfx_hwcursor.c        | 287 ++++++++++++++++++
+ .../hidd/linuxfb/linuxfbgfx_intern.h          |  18 ++
+ arch/all-linux/hidd/linuxfb/mmakefile.src     |   3 +-
+ 6 files changed, 364 insertions(+), 1 deletion(-)
+ create mode 100644 arch/all-linux/hidd/linuxfb/linuxfbgfx_hwcursor.c
+
+diff --git a/arch/all-linux/hidd/linuxfb/linuxfbgfx.conf b/arch/all-linux/hidd/linuxfb/linuxfbgfx.conf
+index 3591e058..1a09cdec 100644
+--- a/arch/all-linux/hidd/linuxfb/linuxfbgfx.conf
++++ b/arch/all-linux/hidd/linuxfb/linuxfbgfx.conf
+@@ -57,5 +57,8 @@ Get
+ .interface Hidd_Display
+ CreateObject
+ SetGamma
++SetCursorShape
++SetCursorPos
++SetCursorVisible
+ ##end methodlist
+ ##end class
+diff --git a/arch/all-linux/hidd/linuxfb/linuxfbgfx_displayclass.c b/arch/all-linux/hidd/linuxfb/linuxfbgfx_displayclass.c
+index e69adba7..887e61af 100644
+--- a/arch/all-linux/hidd/linuxfb/linuxfbgfx_displayclass.c
++++ b/arch/all-linux/hidd/linuxfb/linuxfbgfx_displayclass.c
+@@ -431,3 +431,51 @@ BOOL LinuxFBDisplay__Hidd_Display__SetGamma(OOP_Class *cl, OOP_Object *o, struct
+ 
+     return FALSE;
+ }
++
++/********** AetherOS: hardware pointer (DRM cursor plane) ********************/
++
++BOOL LinuxFBDisplay__Hidd_Display__SetCursorShape(OOP_Class *cl, OOP_Object *o, struct pHidd_Display_SetCursorShape *msg)
++{
++    struct LinuxFB_staticdata *fsd = LSD(cl);
++
++    if (!fsd->hwcursor.ok)
++        return (BOOL)OOP_DoSuperMethod(cl, o, (OOP_Msg)msg);
++
++    if (!msg->shape)
++        return HWCursor_SetShape(fsd, NULL, 0, 0, 0, 0);
++    else
++    {
++        IPTR w = 0, h = 0;
++        ULONG *argb;
++        BOOL ok;
++
++        OOP_GetAttr(msg->shape, aHidd_BitMap_Width, &w);
++        OOP_GetAttr(msg->shape, aHidd_BitMap_Height, &h);
++        argb = AllocVec(w * h * 4, MEMF_CLEAR);
++        if (!argb)
++            return FALSE;
++        /* ARGB8888 little endian as DRM expects = BGRA32 byte order */
++        HIDD_BM_GetImage(msg->shape, (UBYTE *)argb, w * 4, 0, 0, w, h, vHidd_StdPixFmt_BGRA32);
++        ok = HWCursor_SetShape(fsd, argb, w, h, msg->xoffset, msg->yoffset);
++        FreeVec(argb);
++        return ok ? TRUE : (BOOL)OOP_DoSuperMethod(cl, o, (OOP_Msg)msg);
++    }
++}
++
++BOOL LinuxFBDisplay__Hidd_Display__SetCursorPos(OOP_Class *cl, OOP_Object *o, struct pHidd_Display_SetCursorPos *msg)
++{
++    if (!LSD(cl)->hwcursor.ok)
++        return (BOOL)OOP_DoSuperMethod(cl, o, (OOP_Msg)msg);
++    HWCursor_Move(LSD(cl), msg->x, msg->y);
++    return TRUE;
++}
++
++VOID LinuxFBDisplay__Hidd_Display__SetCursorVisible(OOP_Class *cl, OOP_Object *o, struct pHidd_Display_SetCursorVisible *msg)
++{
++    if (!LSD(cl)->hwcursor.ok)
++    {
++        OOP_DoSuperMethod(cl, o, (OOP_Msg)msg);
++        return;
++    }
++    HWCursor_Show(LSD(cl), msg->visible ? TRUE : FALSE);
++}
+diff --git a/arch/all-linux/hidd/linuxfb/linuxfbgfx_hiddclass.c b/arch/all-linux/hidd/linuxfb/linuxfbgfx_hiddclass.c
+index 8a7061c7..c7e17245 100644
+--- a/arch/all-linux/hidd/linuxfb/linuxfbgfx_hiddclass.c
++++ b/arch/all-linux/hidd/linuxfb/linuxfbgfx_hiddclass.c
+@@ -112,6 +112,7 @@ OOP_Object *LinuxFBGfx__Root__New(OOP_Class *cl, OOP_Object *o, struct pRoot_New
+                 };
+ 
+                 data->basebm            = OOP_FindClass(CLID_Hidd_BitMap);
++                HWCursor_Init(fsd);
+                 data->fbdevinfo.fbdev    = fbdev;
+                 data->fbdevinfo.baseaddr = baseaddr;
+                 data->fbdevinfo.pitch    = fsi.line_length;
+@@ -166,6 +167,11 @@ BOOL LinuxFBGfx__Root__Get(OOP_Class *cl, OOP_Object *o, struct pRoot_Get *msg)
+     case aoHidd_Gfx_DisplayDefault:
+         *msg->storage = (IPTR)LSD(cl)->linuxfbdisplay;
+         return TRUE;
++
++    case aoHidd_Gfx_SupportsHWCursor:
++        /* AetherOS: pointer on the DRM cursor plane when available */
++        *msg->storage = LSD(cl)->hwcursor.ok;
++        return TRUE;
+     }
+ 
+     return OOP_DoSuperMethod(cl, o, &msg->mID);
+diff --git a/arch/all-linux/hidd/linuxfb/linuxfbgfx_hwcursor.c b/arch/all-linux/hidd/linuxfb/linuxfbgfx_hwcursor.c
+new file mode 100644
+index 00000000..e122b372
+--- /dev/null
++++ b/arch/all-linux/hidd/linuxfb/linuxfbgfx_hwcursor.c
+@@ -0,0 +1,287 @@
++/*
++    AetherOS: hardware mouse pointer for the Linux framebuffer driver.
++    SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
++
++    The framebuffer itself still comes from /dev/fb0 (fbdev emulation of the DRM driver);
++    the pointer goes to the cursor plane of the CRTC that scans it out, through the DRM
++    device (/dev/dri/card0). The pointer is then composed by the display hardware: AROS no
++    longer has to hide and redraw it around every drawing operation.
++
++    Opening the DRM device first makes AROS its master, which the legacy cursor ioctls need.
++*/
++
++#include <aros/debug.h>
++#include <exec/types.h>
++#include <proto/exec.h>
++#include <proto/oop.h>
++#include <string.h>
++#include <exec/rawfmt.h>
++#include <hidd/unixio.h>
++#include <proto/hostlib.h>
++
++#define timeval sys_timeval
++#include <fcntl.h>
++#include <sys/mman.h>
++/* the AROS compiler does not define __linux__; the Linux uapi headers need it */
++#ifndef __linux__
++#define __linux__ 1
++#define AETHEROS_UNDEF_LINUX
++#endif
++#include <drm/drm.h>
++#include <drm/drm_mode.h>
++#ifdef AETHEROS_UNDEF_LINUX
++#undef __linux__
++#endif
++#undef timeval
++
++#include "linuxfbgfx_intern.h"
++
++#define CURSOR_MAX 256
++
++/* status line next to the boot log (/aetheros/aetheros-hwcursor.txt), for diagnosis on real hardware */
++static void hw_status(struct LinuxFB_staticdata *fsd, const char *msg, int step, int err)
++{
++    char buf[160];
++    int fd, n;
++
++    bug("[LinuxFB] %s (step %d, errno %d)\n", msg, step, err);
++    fd = Hidd_UnixIO_OpenFile(fsd->unixio, "../aetheros-hwcursor.txt", O_WRONLY | O_CREAT | O_TRUNC, 0644, NULL);
++    if (fd == -1)
++        return;
++    NewRawDoFmt("%s (step %ld, errno %ld)\n", RAWFMTFUNC_STRING, buf, msg, (LONG)step, (LONG)err);
++    n = strlen(buf);
++    Hidd_UnixIO_WriteFile(fsd->unixio, fd, buf, n, NULL);
++    Hidd_UnixIO_CloseFile(fsd->unixio, fd, NULL);
++}
++
++static int last_err;
++
++/*
++ * unixio.hidd's MemoryMap takes a 32-bit offset, but DRM hands out fake mmap offsets
++ * above 4 GiB, so the cursor buffer is mapped with the host's mmap directly.
++ */
++APTR HostLibBase;
++static void *(*host_mmap)(void *, unsigned long, int, int, int, long);
++
++static APTR map_dumb(unsigned long len, int fd, __u64 offset)
++{
++    APTR p;
++
++    if (!host_mmap)
++    {
++        void *libc;
++
++        HostLibBase = OpenResource("hostlib.resource");
++        if (!HostLibBase)
++            return MAP_FAILED;
++        libc = HostLib_Open("libc.so.6", NULL);
++        if (!libc)
++            return MAP_FAILED;
++        host_mmap = HostLib_GetPointer(libc, "mmap", NULL);
++        if (!host_mmap)
++            return MAP_FAILED;
++    }
++    HostLib_Lock();
++    p = host_mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (long)offset);
++    HostLib_Unlock();
++    return p;
++}
++
++static int drm_ioctl(struct LinuxFB_staticdata *fsd, int fd, unsigned long req, void *arg)
++{
++    int err = 0;
++    int r = Hidd_UnixIO_IOControlFile(fsd->unixio, fd, req, arg, &err);
++    /* unixio leaves a stale errno on success */
++    last_err = (r == -1) ? err : 0;
++    return (r == -1) ? -1 : 0;
++}
++
++BOOL HWCursor_Init(struct LinuxFB_staticdata *fsd)
++{
++    struct HWCursor *hc = &fsd->hwcursor;
++    struct drm_mode_card_res res = { 0 };
++    struct drm_get_cap cap = { 0 };
++    struct drm_mode_create_dumb cd = { 0 };
++    struct drm_mode_map_dumb md = { 0 };
++    __u32 crtcs[16];
++    int i, step = 0;
++
++    hc->fd = Hidd_UnixIO_OpenFile(fsd->unixio, "/dev/dri/card0", O_RDWR, 0, &last_err);
++    if (hc->fd == -1)
++    {
++        hw_status(fsd, "No DRM device, pointer drawn in software", 0, last_err);
++        return FALSE;
++    }
++
++    /* the CRTC driving the framebuffer: the first one with a mode and a framebuffer */
++    step = 1;
++    if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_GETRESOURCES, &res) || res.count_crtcs == 0)
++        goto fail;
++    if (res.count_crtcs > 16)
++        res.count_crtcs = 16;
++    res.crtc_id_ptr = (__u64)(IPTR)crtcs;
++    res.count_fbs = res.count_connectors = res.count_encoders = 0;
++    if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_GETRESOURCES, &res))
++        goto fail;
++
++    hc->crtc = 0;
++    for (i = 0; i < (int)res.count_crtcs && !hc->crtc; i++)
++    {
++        struct drm_mode_crtc c = { 0 };
++        c.crtc_id = crtcs[i];
++        if (!drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_GETCRTC, &c) && c.mode_valid && c.fb_id)
++            hc->crtc = c.crtc_id;
++    }
++    step = 2;
++    if (!hc->crtc)
++        goto fail;
++    step = 3;
++
++    /* cursor plane size: 64x64 unless the driver asks for more */
++    hc->size = 64;
++    cap.capability = DRM_CAP_CURSOR_WIDTH;
++    if (!drm_ioctl(fsd, hc->fd, DRM_IOCTL_GET_CAP, &cap) && cap.value > 64 && cap.value <= CURSOR_MAX)
++        hc->size = cap.value;
++
++    cd.width = cd.height = hc->size;
++    cd.bpp = 32;
++    if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd))
++        goto fail;
++    hc->handle = cd.handle;
++    hc->pitch = cd.pitch;
++    hc->len = cd.size;
++
++    step = 4;
++    md.handle = cd.handle;
++    if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_MAP_DUMB, &md))
++        goto fail;
++    hc->map = map_dumb(hc->len, hc->fd, md.offset);
++    if (hc->map == MAP_FAILED)
++    {
++        hc->map = NULL;
++        goto fail;
++    }
++
++    /* the legacy cursor ioctl needs DRM master: try it once with an empty pointer */
++    {
++        struct drm_mode_cursor cur = { 0 };
++        cur.flags = DRM_MODE_CURSOR_BO;
++        cur.crtc_id = hc->crtc;
++        step = 5;
++        if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_CURSOR, &cur))
++            goto fail;
++    }
++
++    hc->ok = TRUE;
++    {
++        char m[64];
++        NewRawDoFmt("Hardware pointer on CRTC %lu, %lux%lu", RAWFMTFUNC_STRING, m, (ULONG)hc->crtc, (ULONG)hc->size, (ULONG)hc->size);
++        hw_status(fsd, m, 6, 0);
++    }
++    return TRUE;
++
++fail:
++    hw_status(fsd, "DRM cursor not available, pointer drawn in software", step, last_err);
++    hc->map = NULL;   /* a mapped buffer is left alone; this happens once at startup */
++    Hidd_UnixIO_CloseFile(fsd->unixio, hc->fd, NULL);
++    hc->fd = -1;
++    hc->ok = FALSE;
++    return FALSE;
++}
++
++static void hw_apply(struct LinuxFB_staticdata *fsd)
++{
++    struct HWCursor *hc = &fsd->hwcursor;
++    struct drm_mode_cursor2 c2 = { 0 };
++
++    c2.flags = DRM_MODE_CURSOR_BO;
++    c2.crtc_id = hc->crtc;
++    if (hc->visible && hc->hasshape)
++    {
++        c2.handle = hc->handle;
++        c2.width = hc->size;
++        c2.height = hc->size;
++        c2.hot_x = -hc->xoffset;
++        c2.hot_y = -hc->yoffset;
++    }
++    if (drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_CURSOR2, &c2))
++    {
++        /* drivers without CURSOR2 */
++        struct drm_mode_cursor c = { 0 };
++        c.flags = DRM_MODE_CURSOR_BO;
++        c.crtc_id = hc->crtc;
++        c.handle = c2.handle;
++        c.width = c2.width;
++        c.height = c2.height;
++        drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_CURSOR, &c);
++    }
++}
++
++BOOL HWCursor_SetShape(struct LinuxFB_staticdata *fsd, const ULONG *argb, ULONG w, ULONG h, WORD xoff, WORD yoff)
++{
++    struct HWCursor *hc = &fsd->hwcursor;
++    ULONG x, y;
++
++    if (!hc->ok)
++        return FALSE;
++    if (!argb)
++    {
++        hc->hasshape = FALSE;
++        hw_apply(fsd);
++        return TRUE;
++    }
++    if (w > hc->size || h > hc->size)
++        return FALSE;
++
++    for (y = 0; y < hc->size; y++)
++    {
++        ULONG *line = (ULONG *)((UBYTE *)hc->map + y * hc->pitch);
++        for (x = 0; x < hc->size; x++)
++            line[x] = (x < w && y < h) ? argb[y * w + x] : 0;
++    }
++    hc->xoffset = xoff;
++    hc->yoffset = yoff;
++    if (!hc->hasshape)
++    {
++        char m[96];
++        ULONG i, opaque = 0;
++        for (i = 0; i < w * h; i++)
++            if (argb[i] >> 24)
++                opaque++;
++        NewRawDoFmt("Hardware pointer on CRTC %lu, first shape %lux%lu, %lu visible pixels", RAWFMTFUNC_STRING, m,
++                    (ULONG)hc->crtc, (ULONG)w, (ULONG)h, opaque);
++        hw_status(fsd, m, 7, 0);
++    }
++    hc->hasshape = TRUE;
++    hw_apply(fsd);
++    HWCursor_Move(fsd, hc->x, hc->y);
++    return TRUE;
++}
++
++void HWCursor_Move(struct LinuxFB_staticdata *fsd, WORD x, WORD y)
++{
++    struct HWCursor *hc = &fsd->hwcursor;
++    struct drm_mode_cursor c = { 0 };
++
++    if (!hc->ok)
++        return;
++    hc->x = x;
++    hc->y = y;
++    c.flags = DRM_MODE_CURSOR_MOVE;
++    c.crtc_id = hc->crtc;
++    c.x = x + hc->xoffset;
++    c.y = y + hc->yoffset;
++    drm_ioctl(fsd, hc->fd, DRM_IOCTL_MODE_CURSOR, &c);
++}
++
++void HWCursor_Show(struct LinuxFB_staticdata *fsd, BOOL visible)
++{
++    struct HWCursor *hc = &fsd->hwcursor;
++
++    if (!hc->ok)
++        return;
++    hc->visible = visible;
++    hw_apply(fsd);
++    if (visible)
++        HWCursor_Move(fsd, hc->x, hc->y);
++}
+diff --git a/arch/all-linux/hidd/linuxfb/linuxfbgfx_intern.h b/arch/all-linux/hidd/linuxfb/linuxfbgfx_intern.h
+index 0af48027..f28299f5 100644
+--- a/arch/all-linux/hidd/linuxfb/linuxfbgfx_intern.h
++++ b/arch/all-linux/hidd/linuxfb/linuxfbgfx_intern.h
+@@ -89,6 +89,23 @@ struct LinuxFB_data
+     OOP_Class *basebm;
+ };
+ 
++/* AetherOS: hardware pointer on the DRM cursor plane (linuxfbgfx_hwcursor.c) */
++struct LinuxFB_staticdata;
++struct HWCursor
++{
++    int   fd;
++    BOOL  ok, visible, hasshape;
++    ULONG crtc, handle, pitch, size;
++    unsigned long len;
++    APTR  map;
++    WORD  x, y, xoffset, yoffset;
++};
++
++BOOL HWCursor_Init(struct LinuxFB_staticdata *fsd);
++BOOL HWCursor_SetShape(struct LinuxFB_staticdata *fsd, const ULONG *argb, ULONG w, ULONG h, WORD xoff, WORD yoff);
++void HWCursor_Move(struct LinuxFB_staticdata *fsd, WORD x, WORD y);
++void HWCursor_Show(struct LinuxFB_staticdata *fsd, BOOL visible);
++
+ /*** Shared data ***/
+ struct LinuxFB_staticdata
+ {
+@@ -110,6 +127,7 @@ struct LinuxFB_staticdata
+     OOP_AttrBase dmEnumAttrBase;
+     OOP_AttrBase linuxFBAttrBase;
+     OOP_AttrBase linuxBMAttrBase;
++    struct HWCursor hwcursor;
+ };
+ 
+ struct LinuxFB_base
+diff --git a/arch/all-linux/hidd/linuxfb/mmakefile.src b/arch/all-linux/hidd/linuxfb/mmakefile.src
+index 8ab20e0d..26b5a69f 100644
+--- a/arch/all-linux/hidd/linuxfb/mmakefile.src
++++ b/arch/all-linux/hidd/linuxfb/mmakefile.src
+@@ -13,7 +13,8 @@ FILES	:=	\
+ 	linuxfbgfx_init \
+ 	linuxfbgfx_hiddclass \
+ 	linuxfbgfx_displayclass \
+-	linuxfbgfx_bitmapclass
++	linuxfbgfx_bitmapclass \
++	linuxfbgfx_hwcursor
+ 
+ #MM kernel-hidd-linuxfb : linklibs
+ 
+-- 
+2.43.0
+
