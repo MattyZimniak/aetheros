@@ -28,7 +28,7 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 | Katalog | Zawartość |
 | --- | --- |
 | `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`) |
-| `patches/aros/` | zmiany classicOS w drzewie AROS (gałąź `newos`) |
+| `patches/aros/` | zmiany classicOS w drzewie AROS (gałąź `classicos`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
 
 ## Uruchomienie (M0)
