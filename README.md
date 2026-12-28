@@ -23,6 +23,11 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   znacznik i `S:AetherOS-Startup` formatuje ją raz, przy pierwszym starcie (tylko gdy jej początek to same zera).
   Inne dyski komputera (np. dysk NVMe z innym systemem) nie są dotykane. Obraz USB ma DH1: o rozmiarze 1 GB
   (`WORK_MB=`). Linux zapisuje dane na dysk najpóźniej po około sekundzie.
+- **Wyłączanie i reset.** Przycisk zasilania wyłącza komputer. **Ctrl + lewa Amiga + prawa Amiga** robi reset jak na
+  Amidze (lewa Amiga = lewy Windows; prawa Amiga = prawy Windows, a na X280 klawisz PrtSc między prawym Alt i prawym
+  Ctrl albo Menu); działa też Ctrl + Alt + Delete. Klawisze obsługuje mały proces poza AROS, więc działają nawet
+  po zawieszeniu AROS. Shutdown i Reboot z Wanderera/CLI wyłączają albo restartują komputer. Przed każdym z nich
+  dane są zapisywane na dysk.
 
 ## Budowa (Ubuntu 24.04)
 

@@ -1,0 +1,190 @@
+From 980f43505804551b060dfdfd08092357f21b05e7 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Mon, 28 Dec 2026 23:38:34 +0100
+Subject: [PATCH] AetherOS: przycisk zasilania, reset Ctrl+Amiga+Amiga, restart
+ z AROS restartuje komputer
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 106 +++++++++++++++++++++++
+ arch/all-linux/bootstrap/aetheros_pid1.h |   3 +
+ arch/all-unix/bootstrap/shutdown.c       |   8 ++
+ 3 files changed, 117 insertions(+)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index d49266a1..7de6c640 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -24,10 +24,13 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <linux/fb.h>
++#include <linux/input.h>
++#include <poll.h>
+ #include <linux/kd.h>
+ #include <sys/ioctl.h>
+ #include <sys/klog.h>
+ #include <sys/mount.h>
++#include <sys/prctl.h>
+ #include <sys/reboot.h>
+ #include <sys/stat.h>
+ #include <sys/syscall.h>
+@@ -386,6 +389,9 @@ static void start_log(void)
+ static void power_off(void)
+ {
+     char dbg[8] = "";
++    /* AROS działa w procesie potomnym AROSBootstrap: wyłącza tylko proces 1 */
++    if (getpid() != 1)
++        return;
+     fflush(NULL);
+     tcdrain(1);
+     tcdrain(2);
+@@ -399,6 +405,105 @@ static void power_off(void)
+     reboot(RB_POWER_OFF);
+ }
+ 
++/* Restart z AROS (ShutdownA(SD_ACTION_REBOOT), C:Reboot): zamiast ponownego uruchomienia AROSBootstrap
++   restartujemy komputer */
++void aetheros_pid1_reboot(void)
++{
++    if (getpid() != 1)
++        return;
++    fflush(NULL);
++    sync();
++    umount2(SYSMNT, MNT_DETACH);
++    sync();
++    reboot(RB_AUTOBOOT);
++}
++
++/*
++ * Klawisze systemowe, obsługiwane poza AROS (działają także, gdy AROS się zawiesi — jak reset na Amidze).
++ * Osobny mały proces czyta urządzenia wejścia (bez wyłączności, AROS dostaje te same zdarzenia):
++ *   - przycisk zasilania (KEY_POWER): wyłączenie komputera,
++ *   - Ctrl + lewa Amiga + prawa Amiga: restart. Lewa Amiga = lewy klawisz Windows; prawa Amiga = prawy
++ *     Windows, a na klawiaturach bez niego (ThinkPad X280) klawisz Menu albo PrtSc między prawym Alt
++ *     i prawym Ctrl,
++ *   - Ctrl + Alt + Delete: restart (zwyczaj z PC).
++ * Przed wyłączeniem i restartem: sync — dane SFS z bufora AROS trafiają na dysk w ciągu sekund po zapisie
++ * (zob. setup_partitions). Docelowo AROS dostanie żądanie zamknięcia z potwierdzeniem, patrz plan projektu.
++ */
++#define KEYBIT(arr, k) (((arr)[(k) / (8 * sizeof(long))] >> ((k) % (8 * sizeof(long)))) & 1)
++
++static void system_stop(int cmd)
++{
++    sync();
++    usleep(cmd == RB_POWER_OFF ? 1000000 : 500000);   /* SFS w AROS zapisuje bufor po krótkiej bezczynności */
++    sync();
++    umount2(SYSMNT, MNT_DETACH);
++    sync();
++    reboot(cmd);
++}
++
++static void system_keys_watcher(void)
++{
++    struct pollfd fds[32];
++    unsigned char down[KEY_MAX + 1] = { 0 };
++    int n = 0;
++    pid_t pid = fork();
++    if (pid != 0)
++        return;
++
++    prctl(PR_SET_NAME, "aetheros-keys");
++    for (int i = 0; i < 32 && n < 32; i++)
++    {
++        char path[32];
++        unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = { 0 };
++        snprintf(path, sizeof(path), "/dev/input/event%d", i);
++        int fd = open(path, O_RDONLY | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 &&
++            (KEYBIT(keys, KEY_POWER) || KEYBIT(keys, KEY_LEFTCTRL)))
++        {
++            fds[n].fd = fd;
++            fds[n].events = POLLIN;
++            n++;
++        }
++        else
++            close(fd);
++    }
++    if (!n)
++        _exit(0);
++    for (;;)
++    {
++        if (poll(fds, n, -1) <= 0)
++            continue;
++        for (int i = 0; i < n; i++)
++        {
++            struct input_event ev[16];
++            ssize_t r;
++            if (!(fds[i].revents & POLLIN))
++                continue;
++            r = read(fds[i].fd, ev, sizeof(ev));
++            for (int k = 0; k < (int)(r / (ssize_t)sizeof(ev[0])); k++)
++            {
++                if (ev[k].type != EV_KEY || ev[k].code > KEY_MAX)
++                    continue;
++                down[ev[k].code] = ev[k].value != 0;
++                if (ev[k].value != 1)
++                    continue;
++
++                int ctrl = down[KEY_LEFTCTRL] || down[KEY_RIGHTCTRL];
++                int lamiga = down[KEY_LEFTMETA];
++                int ramiga = down[KEY_RIGHTMETA] || down[KEY_COMPOSE] || down[KEY_SYSRQ];
++                int alt = down[KEY_LEFTALT] || down[KEY_RIGHTALT];
++
++                if (ev[k].code == KEY_POWER)
++                    system_stop(RB_POWER_OFF);
++                else if ((ctrl && lamiga && ramiga) || (ctrl && alt && down[KEY_DELETE]))
++                    system_stop(RB_AUTOBOOT);
++            }
++        }
++    }
++}
++
+ int aetheros_pid1_setup(void)
+ {
+     struct sigaction sa;
+@@ -434,6 +539,7 @@ int aetheros_pid1_setup(void)
+     write_sysctl("/proc/sys/vm/dirty_writeback_centisecs", "50");
+     setup_partitions();
+     settle_input();
++    system_keys_watcher();
+     prepare_display();
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.h b/arch/all-linux/bootstrap/aetheros_pid1.h
+index d74c5382..0e392179 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.h
++++ b/arch/all-linux/bootstrap/aetheros_pid1.h
+@@ -9,4 +9,7 @@
+ /* 0 — zwykły start (nie PID 1), 1 — przygotowano system, -1 — błąd */
+ int aetheros_pid1_setup(void);
+ 
++/* restart komputera zamiast ponownego startu AROSBootstrap (tylko jako PID 1) */
++void aetheros_pid1_reboot(void);
++
+ #endif
+diff --git a/arch/all-unix/bootstrap/shutdown.c b/arch/all-unix/bootstrap/shutdown.c
+index d6cc5515..9e54f7d2 100644
+--- a/arch/all-unix/bootstrap/shutdown.c
++++ b/arch/all-unix/bootstrap/shutdown.c
+@@ -18,8 +18,16 @@ void SaveArgs(char **argv)
+     Kernel_ArgV = argv;
+ }
+ 
++#ifdef __linux__
++/* AetherOS: jako proces 1 restartujemy komputer (arch/all-linux/bootstrap/aetheros_pid1.c) */
++void aetheros_pid1_reboot(void);
++#endif
++
+ void Host_ColdBoot(void)
+ {
++#ifdef __linux__
++    aetheros_pid1_reboot();
++#endif
+     D(printf("[Bootstrap] Cold reboot, dir: %s, name: %s\n", bootstrapdir, Kernel_ArgV[0]));
+     if (chdir(bootstrapdir)==0)
+         execvp(Kernel_ArgV[0], Kernel_ArgV);
+-- 
+2.43.0
+
