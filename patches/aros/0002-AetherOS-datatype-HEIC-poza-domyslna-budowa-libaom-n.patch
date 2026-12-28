@@ -1,7 +1,7 @@
 From 026fd218eeed7fc5bf3fbb91f585cf14c22236f4 Mon Sep 17 00:00:00 2001
 From: AetherOS <aetheros@localhost>
 Date: Mon, 28 Dec 2026 22:04:32 +0100
-Subject: [PATCH 2/6] AetherOS: datatype HEIC poza domyslna budowa (libaom
+Subject: [PATCH 2/7] AetherOS: datatype HEIC poza domyslna budowa (libaom
  niedostepny z GitHuba)
 
 ---
