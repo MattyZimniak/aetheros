@@ -1,0 +1,247 @@
+From 9ecefdde02e8655da48c62c2f8f8c43e40ef9d01 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 00:48:09 +0100
+Subject: [PATCH] =?UTF-8?q?AetherOS:=20sie=C4=87=20=E2=80=94=20interfejsy?=
+ =?UTF-8?q?=20dla=20eth.device,=20Wi-Fi=20przez=20wpa=5Fsupplicant=20z=20u?=
+ =?UTF-8?q?stawie=C5=84=20AROS?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 205 +++++++++++++++++++++++
+ 1 file changed, 205 insertions(+)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index 4485816f..08ba2528 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -25,6 +25,10 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <linux/fb.h>
++#include <net/if.h>
++#include <sys/socket.h>
++#include <sys/inotify.h>
++#include <sys/wait.h>
+ #include <linux/input.h>
+ #include <poll.h>
+ #include <linux/kd.h>
+@@ -510,6 +514,206 @@ static void system_keys_watcher(void)
+  * ALSA (alsa.audio) już przy starcie (AUDIO:), a karta, której wtedy nie było, nie pojawi się mu później —
+  * czekamy na nią do 3 s, gdy sterownik dźwięku jest załadowany. Karty trafiają do dziennika startu.
+  */
++/*
++ * Sieć: Linux daje tylko łącze (sterownik karty, docelowo Wi-Fi przez wpa_supplicant), stos TCP/IP to AROSTCP
++ * w AROS, z własnym DHCP. eth.device w AROS (jednostka N = interfejs ethN, ramki przez gniazdo pakietowe)
++ * nie włącza interfejsu, więc robi to proces 1. Interfejsy Wi-Fi (wlanN) dostają kolejne nazwy ethN po
++ * kartach przewodowych: jednostka 0 = pierwsza karta przewodowa albo Wi-Fi, gdy przewodowej nie ma.
++ * Linux nie ma adresów IP, więc nie odpowiada na ruch skierowany do AROS.
++ */
++static int net_is_wireless(const char *name)
++{
++    char path[300];
++    struct stat st;
++    snprintf(path, sizeof(path), "/sys/class/net/%s/wireless", name);
++    return !stat(path, &st);
++}
++
++/*
++ * Wi-Fi: sieci i hasła wpisuje użytkownik w AROS (Prefs/Network, karta Wireless, „Zapisz”), które zapisują je
++ * w ENVARC:Sys/Wireless.prefs w formacie wpa_supplicant. Proces 1 nie przechowuje haseł: przy każdej zmianie
++ * tego pliku składa z niego konfigurację w /run (tmpfs, tylko root, znika po wyłączeniu) i każe
++ * wpa_supplicant (Linux) ją przeczytać. Asocjacja i WPA/WPA2 to Linux; adres IP z DHCP bierze AROSTCP.
++ */
++#define WPA_CONF "/run/aetheros/wpa_supplicant.conf"
++#define ENVARC_SYS SYSMNT "/AROS/Prefs/Env-Archive/SYS"
++
++static void wpa_write_conf(void)
++{
++    char src[300], buf[4096];
++    FILE *in, *out;
++    size_t r;
++    int fd;
++
++    mkdir("/run/aetheros", 0700);
++    fd = open(WPA_CONF ".new", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
++    if (fd < 0 || !(out = fdopen(fd, "w")))
++        return;
++    fputs("ctrl_interface=/run/wpa_supplicant\nupdate_config=0\n\n", out);
++    snprintf(src, sizeof(src), ENVARC_SYS "/Wireless.prefs");
++    in = fopen(src, "r");
++    if (!in)
++    {
++        snprintf(src, sizeof(src), SYSMNT "/AROS/Prefs/Env-Archive/Sys/Wireless.prefs");
++        in = fopen(src, "r");
++    }
++    if (in)
++    {
++        while ((r = fread(buf, 1, sizeof(buf), in)) > 0)
++            fwrite(buf, 1, r, out);
++        fclose(in);
++    }
++    fclose(out);
++    rename(WPA_CONF ".new", WPA_CONF);
++}
++
++/* jeden proces na wszystkie interfejsy Wi-Fi: uruchamia wpa_supplicant i odświeża go po zmianie ustawień */
++static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
++{
++    pid_t wpa;
++    int in;
++
++    if (!count || access("/usr/sbin/wpa_supplicant", X_OK))
++        return;
++    if (fork() != 0)
++        return;
++    prctl(PR_SET_NAME, "aetheros-wifi");
++    wpa_write_conf();
++
++    wpa = fork();
++    if (wpa == 0)
++    {
++        /* dziennik obok dziennika startu (bez -d: hasła i klucze się w nim nie pojawiają) */
++        char *argv[8 + 8 * 8] = { "/usr/sbin/wpa_supplicant", "-t", "-f", SYSMNT "/aetheros-wifi.log", NULL };
++        int a = 4;
++        for (int i = 0; i < count && i < 8; i++)
++        {
++            if (i)
++                argv[a++] = "-N";
++            argv[a++] = "-D";
++            argv[a++] = "nl80211";
++            argv[a++] = "-c";
++            argv[a++] = WPA_CONF;
++            argv[a++] = "-i";
++            argv[a++] = ifaces[i];
++        }
++        argv[a] = NULL;
++        execv(argv[0], argv);
++        _exit(127);
++    }
++    if (wpa < 0)
++        _exit(1);
++    say("Wi-Fi: wpa_supplicant (%d interfejs(y)), sieci z ENVARC:Sys/Wireless.prefs", count);
++
++    /* AROS zapisuje przez emul-handler zwykłym plikiem: wystarczy obserwować katalog ENVARC:Sys */
++    in = inotify_init1(IN_CLOEXEC);
++    if (in >= 0)
++    {
++        inotify_add_watch(in, ENVARC_SYS, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
++        inotify_add_watch(in, SYSMNT "/AROS/Prefs/Env-Archive/Sys", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
++    }
++    for (;;)
++    {
++        char ev[4096];
++        if (in < 0 || read(in, ev, sizeof(ev)) <= 0)
++        {
++            pause();
++            continue;
++        }
++        for (char *p = ev; p < ev + sizeof(ev);)
++        {
++            struct inotify_event *ie = (struct inotify_event *)p;
++            if (!ie->len && !ie->wd)
++                break;
++            if (ie->len && !strcasecmp(ie->name, "Wireless.prefs"))
++            {
++                wpa_write_conf();
++                kill(wpa, SIGHUP);
++                say("Wi-Fi: nowe ustawienia sieci z AROS");
++                break;
++            }
++            p += sizeof(*ie) + ie->len;
++            if (p >= ev + sizeof(ev))
++                break;
++        }
++    }
++}
++
++static void setup_network(void)
++{
++    char wifi_if[8][IFNAMSIZ];
++    int nwifi = 0;
++    char names[16][IFNAMSIZ];
++    int n = 0, next = 0, sd;
++    DIR *d;
++    struct dirent *e;
++
++    /* sterowniki kart sieciowych zgłaszają interfejs chwilę po załadowaniu (Wi-Fi: po wczytaniu firmware) */
++    for (int i = 0; i < 20; i++)
++    {
++        int cnt = 0;
++        d = opendir("/sys/class/net");
++        if (d)
++        {
++            while ((e = readdir(d)))
++                if (e->d_name[0] != '.' && strcmp(e->d_name, "lo"))
++                    cnt++;
++            closedir(d);
++        }
++        if (cnt)
++            break;
++        struct timespec ts = { 0, 100 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++    }
++
++    d = opendir("/sys/class/net");
++    if (!d)
++        return;
++    while ((e = readdir(d)) && n < 16)
++        if (e->d_name[0] != '.' && strcmp(e->d_name, "lo") && strlen(e->d_name) < IFNAMSIZ)
++            snprintf(names[n++], IFNAMSIZ, "%.15s", e->d_name);
++    closedir(d);
++
++    sd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++    if (sd < 0)
++        return;
++    for (int i = 0; i < n; i++)
++        if (!strncmp(names[i], "eth", 3))
++        {
++            int k = atoi(names[i] + 3);
++            if (k >= next)
++                next = k + 1;
++        }
++    for (int i = 0; i < n; i++)
++    {
++        struct ifreq ifr;
++        int wifi = net_is_wireless(names[i]);
++
++        memset(&ifr, 0, sizeof(ifr));
++        if (strncmp(names[i], "eth", 3))
++        {
++            /* wlan0, enp… → ethN dla eth.device (zmiana nazwy tylko przy wyłączonym interfejsie) */
++            snprintf(ifr.ifr_name, IFNAMSIZ, "%s", names[i]);
++            snprintf(ifr.ifr_newname, IFNAMSIZ, "eth%d", next);
++            if (!ioctl(sd, SIOCSIFNAME, &ifr))
++                snprintf(names[i], IFNAMSIZ, "eth%d", next++);
++            memset(&ifr, 0, sizeof(ifr));
++        }
++        snprintf(ifr.ifr_name, IFNAMSIZ, "%s", names[i]);
++        if (!ioctl(sd, SIOCGIFFLAGS, &ifr))
++        {
++            ifr.ifr_flags |= IFF_UP;
++            if (ioctl(sd, SIOCSIFFLAGS, &ifr))
++                say("sieć %s: %s", names[i], strerror(errno));
++        }
++        say("sieć: %s%s", names[i], wifi ? " (Wi-Fi)" : "");
++        if (wifi && nwifi < 8)
++            snprintf(wifi_if[nwifi++], IFNAMSIZ, "%s", names[i]);
++    }
++    close(sd);
++    wifi_supervisor(wifi_if, nwifi);
++}
++
+ /*
+  * Bez alsactl/PipeWire wyjścia karty bywają po starcie wyciszone. Jak „alsactl init”: włączamy przełączniki
+  * odtwarzania i ustawiamy głośność wyjść na 80% (AHI zmienia potem tylko „Master”). Mikrofony bez zmian.
+@@ -633,6 +837,7 @@ int aetheros_pid1_setup(void)
+     settle_input();
+     system_keys_watcher();
+     settle_sound();
++    setup_network();
+     prepare_display();
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+-- 
+2.43.0
+

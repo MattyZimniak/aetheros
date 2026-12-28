@@ -33,6 +33,15 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   (głośność 80%), karty są w dzienniku startu. W AROS zostają tylko tryby ALSA (sterowniki kart AROS nie mają
   w trybie hosted dostępu do sprzętu). X280: `snd_hda_intel` + kodek Realtek i HDMI. Test w QEMU:
   `-audiodev wav,id=snd0,path=out.wav -device intel-hda -device hda-duplex,audiodev=snd0`.
+- **M2.3 — sieć.** Stos TCP/IP to AROSTCP w AROS (z DHCP); Linux daje tylko łącze. `eth.device` (jednostka N =
+  interfejs ethN) wysyła i odbiera ramki przez gniazdo pakietowe; proces 1 włącza interfejsy i nadaje kartom
+  Wi-Fi kolejne nazwy ethN po przewodowych (X280 nie ma złącza Ethernet, więc Wi-Fi = jednostka 0). Domyślnie
+  `net0 DEV=DEVS:Networks/eth.device UNIT=0 IP=DHCP UP`, DHCP ponawiany co 10 s.
+  **Wi-Fi (WPA/WPA2):** sieci i hasła wpisuje się w AROS: Prefs/Network → Wireless → Zapisz (plik
+  `ENVARC:Sys/Wireless.prefs` w formacie wpa_supplicant). Proces 1 przy każdej zmianie tego pliku składa
+  konfigurację w `/run` (pamięć, tylko root) i odświeża wpa_supplicant Linuksa; dziennik bez haseł
+  w `aetheros-wifi.log`. Uwaga: plik ustawień leży na partycji systemu jawnym tekstem, jak w AROS.
+  Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915.
 
 ## Budowa (Ubuntu 24.04)
 

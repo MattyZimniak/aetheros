@@ -55,12 +55,33 @@ if [ ! -d "$KMODS/$KVER" ]; then
 fi
 # TARGET=qemu (bochs) albo x280 (Intel i915, NVMe, USB, touchpad/trackpoint przez psmouse)
 case "${TARGET:-qemu}" in
-    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse"}
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse iwlmvm r8152 cdc_ether"}
+          FW=${FW:-"iwlwifi-8265-36.ucode i915/kbl_dmc_ver1_04.bin regulatory.db regulatory.db.p7s"}
+          WIFI=${WIFI:-1}
           SND_MODS=${SND_MODS:-"snd_hda_intel snd_hda_codec_realtek snd_hda_codec_hdmi"} ;;
     *)    MODS=${MODS:-"bochs psmouse"}
           SND_MODS=${SND_MODS:-"snd_hda_intel snd_hda_codec_generic"} ;;
 esac
 MODS="$MODS $SND_MODS"
+# firmware (Wi-Fi Intel 8265, DMC i915) i baza regulacji radiowej — jądro czyta je samo z /lib/firmware
+FWDIR=${FWDIR:-$TOP/kernel-dl/fw/root/lib/firmware}
+if [ -n "${FW:-}" ]; then
+    if [ ! -d "$FWDIR" ]; then
+        mkdir -p "$TOP/kernel-dl/fw" && (cd "$TOP/kernel-dl/fw" &&
+            apt-get download linux-firmware-intel-wireless linux-firmware-intel-graphics wireless-regdb >/dev/null 2>&1 &&
+            for d in *.deb; do dpkg-deb -x "$d" root; done)
+    fi
+    for f in $FW; do
+        mkdir -p "$I/lib/firmware/$(dirname "$f")"
+        if [ -f "$FWDIR/$f.zst" ]; then zstd -qdc < "$FWDIR/$f.zst" > "$I/lib/firmware/$f"; else cp -L "$FWDIR/$f" "$I/lib/firmware/$f"; fi
+    done
+fi
+# Wi-Fi: wpa_supplicant z bibliotekami (hasła wpisuje użytkownik w AROS Prefs/Network; zob. proces 1)
+if [ "${WIFI:-0}" = 1 ]; then
+    mkdir -p "$I/usr/sbin"
+    cp -L /usr/sbin/wpa_supplicant "$I/usr/sbin/"
+    ldd /usr/sbin/wpa_supplicant | awk '/=> \//{print $3}' | while read -r l; do cp -Ln "$l" "$I/lib/x86_64-linux-gnu/"; done
+fi
 : > "$I/etc/aetheros/modules"
 mkdir -p "$I/lib/modules"
 # zależności w kolejności ładowania (modprobe --show-depends na rozpakowanym drzewie modułów)
@@ -96,6 +117,22 @@ If EXISTS "S:AetherOS-Format-DH1"
     EndIf
 EndIf
 EOS
+# sieć: AROSTCP z DHCP na eth.device, jednostka 0 (ramki przez interfejs Linuksa eth0, zob. proces 1).
+# Domyślna konfiguracja w ENVARC:AROSTCP — Prefs/Network może ją potem zmienić.
+NET=$S/AROS/Prefs/Env-Archive/AROSTCP
+if [ ! -f "$NET/AutoRun" ]; then
+    mkdir -p "$NET/db"
+    cp -a "$S/AROS/System/Network/AROSTCP/db/." "$NET/db/"
+    printf 'ENV:AROSTCP/db' > "$NET/Config"
+    printf 'True' > "$NET/AutoRun"
+    printf 'False' > "$NET/WirelessAutoRun"
+    printf 'False' > "$NET/MobileAutorun"
+    printf 'net0 DEV=DEVS:Networks/eth.device UNIT=0 IP=DHCP UP\n' > "$NET/db/interfaces"
+    sed -i 's/^HOSTNAME=.*/HOSTNAME=aetheros.local/; s/^OPENGUI=.*/OPENGUI=NO/' "$NET/db/general.config"
+fi
+# DHCP: Wi-Fi łączy się dopiero po starcie stosu — ponawiaj co 10 s zamiast domyślnych 5 minut
+printf '# AetherOS: łącze (Wi-Fi) bywa gotowe później niż AROSTCP\ntimeout 20;\nretry 10;\n' \
+    > "$S/AROS/System/Network/AROSTCP/db/dhclient.conf"
 SSEQ=$S/AROS/S/Startup-Sequence
 grep -q AetherOS-Startup "$SSEQ" || sed -i '/^Mount >NIL: "DEVS:DOSDrivers/a If EXISTS "S:AetherOS-Startup"\n    Execute "S:AetherOS-Startup"\nEndIf' "$SSEQ"
 rm -f "$OUT/aetheros-sys.img"
