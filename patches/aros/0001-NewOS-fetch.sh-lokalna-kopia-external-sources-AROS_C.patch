@@ -1,0 +1,29 @@
+From 75bcb84e9ecb57281de0c232431de8f003df3504 Mon Sep 17 00:00:00 2001
+From: NewOS <newos@localhost>
+Date: Mon, 28 Dec 2026 16:26:33 +0100
+Subject: [PATCH] =?UTF-8?q?NewOS:=20fetch.sh=20=E2=80=94=20lokalna=20kopia?=
+ =?UTF-8?q?=20external-sources=20(AROS=5FCACHE=5FBASE)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ scripts/fetch.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/scripts/fetch.sh b/scripts/fetch.sh
+index 481c2a02..5dc23578 100755
+--- a/scripts/fetch.sh
++++ b/scripts/fetch.sh
+@@ -36,7 +36,7 @@ fetch_mirrored()
+     $ret
+ }
+ 
+-cache_base="https://github.com/aros-development-team/external-sources/raw/refs/heads/main"
++cache_base="${AROS_CACHE_BASE:-file:///home/claude/newos/extsrc}"
+ 
+ fetch_ghcache()
+ {
+-- 
+2.43.0
+
