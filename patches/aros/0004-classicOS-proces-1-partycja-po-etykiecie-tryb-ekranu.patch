@@ -1,0 +1,189 @@
+From f0fcef0cdae98fc2dad68155299b125b8ff34e8e Mon Sep 17 00:00:00 2001
+From: classicOS <classicos@localhost>
+Date: Mon, 28 Dec 2026 18:52:55 +0100
+Subject: [PATCH 4/6] =?UTF-8?q?classicOS:=20proces=201=20=E2=80=94=20party?=
+ =?UTF-8?q?cja=20po=20etykiecie,=20tryb=20ekranu=20(KD=5FGRAPHICS,=2032=20?=
+ =?UTF-8?q?bity),=20czekanie=20na=20urz=C4=85dzenia=20wej=C5=9Bcia?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/bootstrap/classicos_pid1.c | 121 +++++++++++++++++++++-
+ 1 file changed, 118 insertions(+), 3 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/classicos_pid1.c b/arch/all-linux/bootstrap/classicos_pid1.c
+index 01a99874..104df403 100644
+--- a/arch/all-linux/bootstrap/classicos_pid1.c
++++ b/arch/all-linux/bootstrap/classicos_pid1.c
+@@ -12,6 +12,7 @@
+     Resztą startu steruje AROS: S:Startup-Sequence, DEVS:DOSDrivers, Prefs.
+ */
+ 
++#include <dirent.h>
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <signal.h>
+@@ -20,6 +21,9 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
++#include <linux/fb.h>
++#include <linux/kd.h>
++#include <sys/ioctl.h>
+ #include <sys/mount.h>
+ #include <sys/reboot.h>
+ #include <sys/stat.h>
+@@ -91,21 +95,56 @@ static int cmdline_arg(const char *key, char *out, size_t len)
+     return 0;
+ }
+ 
++/* Bez udev nie ma /dev/disk/by-label: szukamy urządzenia blokowego z etykietą ext4 (s_volume_name) */
++static int find_by_label(const char *label, char *out, size_t len)
++{
++    DIR *d = opendir("/sys/class/block");
++    struct dirent *e;
++    int found = 0;
++    if (!d)
++        return 0;
++    while (!found && (e = readdir(d)))
++    {
++        char path[300], name[17] = { 0 };
++        if (e->d_name[0] == '.' || !strncmp(e->d_name, "loop", 4) || !strncmp(e->d_name, "ram", 3))
++            continue;
++        snprintf(path, sizeof(path), "/dev/%s", e->d_name);
++        int fd = open(path, O_RDONLY | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        unsigned char sb[2];
++        if (pread(fd, sb, 2, 1024 + 56) == 2 && sb[0] == 0x53 && sb[1] == 0xEF &&   /* magia ext2/3/4 */
++            pread(fd, name, 16, 1024 + 120) == 16 && !strcmp(name, label))
++        {
++            snprintf(out, len, "%s", path);
++            found = 1;
++        }
++        close(fd);
++    }
++    closedir(d);
++    return found;
++}
++
+ static int mount_system(void)
+ {
+-    char dev[256] = "/dev/disk/by-label/CLASSICOS_SYS";
++    char dev[256] = "";
+     const char *types[] = { "ext4", "squashfs", NULL };
+-    cmdline_arg("classicos.root", dev, sizeof(dev));
++    int have = cmdline_arg("classicos.root", dev, sizeof(dev));
+ 
+     /* urządzenie może pojawić się chwilę po załadowaniu sterownika */
+     for (int i = 0; i < 100; i++)
+     {
+         struct stat st;
+-        if (!stat(dev, &st))
++        if (have ? !stat(dev, &st) : find_by_label("CLASSICOS_SYS", dev, sizeof(dev)))
+             break;
+         struct timespec ts = { 0, 100 * 1000 * 1000 };
+         nanosleep(&ts, NULL);
+     }
++    if (!dev[0])
++    {
++        say("nie znaleziono partycji z etykietą CLASSICOS_SYS");
++        return -1;
++    }
+     mkdir(SYSMNT, 0755);
+     for (int i = 0; types[i]; i++)
+         if (!mount(dev, SYSMNT, types[i], MS_NOATIME, NULL))
+@@ -114,6 +153,80 @@ static int mount_system(void)
+     return -1;
+ }
+ 
++/* Urządzenia wejścia (np. mysz PS/2) rejestrują się chwilę po załadowaniu sterownika, a AROS
++   (linuxinput.hidd) sprawdza je raz przy starcie: czekamy, aż ich liczba przestanie rosnąć. */
++static int count_input(void)
++{
++    DIR *d = opendir("/dev/input");
++    struct dirent *e;
++    int n = 0;
++    if (!d)
++        return 0;
++    while ((e = readdir(d)))
++        if (!strncmp(e->d_name, "event", 5))
++            n++;
++    closedir(d);
++    return n;
++}
++
++static void settle_input(void)
++{
++    int last = -1, stable = 0;
++    for (int i = 0; i < 40 && stable < 8; i++)      /* do 4 s, stabilnie przez 0,8 s */
++    {
++        int n = count_input();
++        stable = (n == last) ? stable + 1 : 0;
++        last = n;
++        struct timespec ts = { 0, 100 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++    }
++    say("urządzenia wejścia: %d", last);
++}
++
++/* Ekran dla AROS: konsola tekstowa jądra przestaje rysować (KD_GRAPHICS), a framebuffer dostaje
++   wymuszone ustawienie trybu i odblokowanie — sterowniki DRM włączają wyjście dopiero wtedy. */
++static void prepare_display(void)
++{
++    struct fb_var_screeninfo v;
++    int fd;
++
++    for (int i = 0; i < 50; i++)
++    {
++        struct stat st;
++        if (!stat("/dev/fb0", &st))
++            break;
++        struct timespec ts = { 0, 100 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++    }
++    fd = open("/dev/tty0", O_RDWR | O_CLOEXEC);
++    if (fd >= 0)
++    {
++        ioctl(fd, KDSETMODE, KD_GRAPHICS);
++        close(fd);
++    }
++    fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++    {
++        say("brak /dev/fb0");
++        return;
++    }
++    if (!ioctl(fd, FBIOGET_VSCREENINFO, &v))
++    {
++        if (v.bits_per_pixel != 32)
++        {
++            v.bits_per_pixel = 32;   /* AROS najlepiej obsługuje 32 bity na piksel */
++            v.red.length = v.green.length = v.blue.length = 0;
++        }
++        v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
++        if (ioctl(fd, FBIOPUT_VSCREENINFO, &v))
++            say("nie mogę ustawić trybu framebuffera: %s", strerror(errno));
++        ioctl(fd, FBIOGET_VSCREENINFO, &v);
++        say("ekran %ux%u, %u bitów", v.xres, v.yres, v.bits_per_pixel);
++    }
++    ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
++    close(fd);
++}
++
+ static void power_off(void)
+ {
+     sync();
+@@ -149,6 +262,8 @@ int classicos_pid1_setup(void)
+     sigaction(SIGCHLD, &sa, NULL);
+ 
+     load_modules();
++    settle_input();
++    prepare_display();
+ 
+     if (mount_system())
+         return -1;
+-- 
+2.43.0
+

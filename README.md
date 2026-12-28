@@ -9,7 +9,9 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „cl
 
 - **M0 — środowisko: gotowe.** AROS linux-x86_64 hosted (ABI v1) buduje się z przypiętego commita
   i startuje do Workbencha (Wanderer) w oknie X11 — `docs/m0-workbench-hosted.png`.
-- **M1 — start bez pulpitu:** następny etap (DRM/KMS, evdev, AROS jako proces 1).
+- **M1 — start bez pulpitu: działa w QEMU.** Jądro Linuksa → AROS jako proces 1 → Workbench na pełnym ekranie
+  przez `/dev/fb0` (DRM, 32 bity), mysz i klawiatura przez evdev, bez X11 — `docs/m1-qemu-workbench.png`.
+  Do zrobienia: test na ThinkPadzie X280 (i915, touchpad), naprawa nakładki kursora CursorFB.
 
 ## Budowa (Ubuntu 24.04)
 
@@ -31,7 +33,14 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 | `patches/aros/` | zmiany classicOS w drzewie AROS (gałąź `classicos`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
 
-## Uruchomienie (M0)
+## Obraz i test w QEMU (M1)
+
+```
+scripts/build-image.sh     # jądro Ubuntu, initramfs z AROSBootstrap jako /init, partycja CLASSICOS_SYS
+scripts/run-qemu.sh
+```
+
+## Uruchomienie w oknie (M0)
 
 ```
 cd build-hosted/bin/linux-x86_64/AROS && ./boot/linux/AROSBootstrap

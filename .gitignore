@@ -2,3 +2,6 @@ aros-src/
 extsrc/
 ports/
 build-*/
+image/
+image-work/
+kernel-dl/

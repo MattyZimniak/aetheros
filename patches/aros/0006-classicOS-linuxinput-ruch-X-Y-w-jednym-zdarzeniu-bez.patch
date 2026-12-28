@@ -1,0 +1,123 @@
+From 220864ad0ecb8667ac72407de60798bdfb95cc0b Mon Sep 17 00:00:00 2001
+From: classicOS <classicos@localhost>
+Date: Mon, 28 Dec 2026 18:52:56 +0100
+Subject: [PATCH 6/6] =?UTF-8?q?classicOS:=20linuxinput=20=E2=80=94=20ruch?=
+ =?UTF-8?q?=20X/Y=20w=20jednym=20zdarzeniu,=20bez=20zap=C4=99tlenia=20na?=
+ =?UTF-8?q?=20urz=C4=85dzeniu=20bez=20EVIOCGBIT?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../hidd/linuxinput/linuxinput_init.c         |  5 +++
+ .../hidd/linuxinput/linuxinput_inputtask.c    | 43 +++++++++----------
+ .../hidd/linuxinput/linuxinput_intern.h       |  1 +
+ 3 files changed, 26 insertions(+), 23 deletions(-)
+
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_init.c b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+index 46e67d9e..7cc31dd4 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_init.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+@@ -84,7 +84,12 @@ static VOID Enumerate_InputDevices(struct LinuxInput_staticdata *lsd)
+         read = Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGBIT(0, EV_MAX), &param,&ioerr);
+ 
+         if (read < 0)
++        {
++            /* classicOS: skip this device (previously retried the same one forever) */
++            Hidd_UnixIO_CloseFile(lsd->unixio, fd, NULL);
++            i++;
+             continue;
++        }
+ 
+         eh = AllocVec(sizeof(struct EventHandler), MEMF_PUBLIC | MEMF_CLEAR);
+         eh->eventdev = fd;
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+index 2b8b8be2..c629bfed 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+@@ -57,33 +57,32 @@ static VOID process_input_event(struct input_event * event, struct EventHandler
+ 
+     if (event->type == EV_REL)
+     {
+-        struct pHidd_Mouse_Event mouse_event;
+-        mouse_event.button = vHidd_Mouse_NoButton;
+-        mouse_event.type = vHidd_Mouse_NoMotion;
+-
++        /* classicOS: REL_X and REL_Y of one report become one motion event; sent separately,
++           the later one (with the other axis 0) replaced the earlier one and motion was lost */
+         if (event->code == REL_X)
++            eh->rel_x += event->value;
++        else if (event->code == REL_Y)
++            eh->rel_y += event->value;
++        else if (event->code == REL_WHEEL)
+         {
+-            mouse_event.type = vHidd_Mouse_Motion;
+-            mouse_event.x = event->value;
+-            mouse_event.y = 0;
+-        }
+-
+-        if (event->code == REL_Y)
+-        {
+-            mouse_event.type = vHidd_Mouse_Motion;
+-            mouse_event.x = 0;
+-            mouse_event.y = event->value;
+-        }
+-
+-        if (event->code == REL_WHEEL)
+-        {
++            struct pHidd_Mouse_Event mouse_event;
++            mouse_event.button = vHidd_Mouse_NoButton;
+             mouse_event.type = vHidd_Mouse_WheelMotion;
+             mouse_event.x = 0;
+             mouse_event.y = -event->value;
++            HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
+         }
++    }
+ 
+-        if (mouse_event.type != vHidd_Mouse_NoMotion)
+-            HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
++    if (event->type == EV_SYN && event->code == SYN_REPORT && (eh->rel_x || eh->rel_y))
++    {
++        struct pHidd_Mouse_Event mouse_event;
++        mouse_event.button = vHidd_Mouse_NoButton;
++        mouse_event.type = vHidd_Mouse_Motion;
++        mouse_event.x = eh->rel_x;
++        mouse_event.y = eh->rel_y;
++        eh->rel_x = eh->rel_y = 0;
++        HIDD_LinuxInput_HandleMouseEvent(eh, &mouse_event);
+     }
+ 
+     if (event->type == EV_KEY )
+@@ -127,8 +126,6 @@ static VOID inputtask_entry()
+     D(bug("INSIDE INPUT TASK\n"));
+     itp = *((struct inputtask_params *)FindTask(NULL)->tc_UserData);
+     eh = itp.eh;
+-    D(bug("in inputtask: lsd = %p\n", lsd));
+-    D(bug("FDS: %d\n", lsd->mousedev));
+ 
+     buff = AllocMem(BUFF_SIZE, MEMF_PUBLIC);
+     if (!buff)
+@@ -226,7 +223,7 @@ VOID Init_LinuxInput_inputtask(struct EventHandler * eh)
+     p.eh = eh;
+     p.creator = FindTask(NULL);
+ 
+-    D(bug("init_input_task: p.lsd = %p, p.creator = %p\n", p.lsd, p.creator));
++    D(bug("init_input_task: creator = %p\n", p.creator));
+     
+     D(bug("SIGNALS ALLOCATED\n"));
+     
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+index 8a1d49e3..9233864c 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+@@ -101,6 +101,7 @@ struct EventHandler
+     OOP_Object      *mousehidd;
+     OOP_Object      *kbdhidd;
+     OOP_Object      *unixio;
++    LONG            rel_x, rel_y;   /* classicOS: motion accumulated until SYN_REPORT */
+ };
+ 
+ struct LinuxInput_staticdata
+-- 
+2.43.0
+
