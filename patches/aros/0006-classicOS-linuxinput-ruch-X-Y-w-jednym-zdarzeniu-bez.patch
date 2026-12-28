@@ -1,7 +1,7 @@
 From 220864ad0ecb8667ac72407de60798bdfb95cc0b Mon Sep 17 00:00:00 2001
 From: classicOS <classicos@localhost>
 Date: Mon, 28 Dec 2026 18:52:56 +0100
-Subject: [PATCH 06/11] =?UTF-8?q?classicOS:=20linuxinput=20=E2=80=94=20ruc?=
+Subject: [PATCH 06/14] =?UTF-8?q?classicOS:=20linuxinput=20=E2=80=94=20ruc?=
  =?UTF-8?q?h=20X/Y=20w=20jednym=20zdarzeniu,=20bez=20zap=C4=99tlenia=20na?=
  =?UTF-8?q?=20urz=C4=85dzeniu=20bez=20EVIOCGBIT?=
 MIME-Version: 1.0
