@@ -44,10 +44,20 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915.
   W Prefs/Network „Użyj” też przekazuje sieci Linuksowi; nie wybiera się urządzenia Wi-Fi AROS (obraz ma tylko
   `eth.device` — sterowniki kart AROS w trybie hosted zawieszały system). Tryb „ad-hoc” zostaw wyłączony.
-- **Partycje przy starcie.** `hostdisk.device` i `sfs-handler` są modułami startowymi AROS: urządzenia
-  `/dev/aetheros/dh<n>` (dowiązania od procesu 1) stają się DH<n>: już przy starcie, bez mountlist. Nigdy całe
-  dyski Linuksa. Instalacja SYS: na DH0: (partycja GPT `AETHEROS_DH0`) jest w `S:AetherOS-Startup`, ale start
-  z DH0: jeszcze nie działa (SFS jako urządzenie startowe pada) — obraz USB nie ma tej partycji.
+- **Kickstart i SYS: na SFS.** Dysk ma tylko partycję EFI i partycje Amigi:
+
+  | Partycja | Zawartość |
+  | --- | --- |
+  | EFI (FAT32, etykieta AETHEROS) | `EFI/AetherOS/Kickstart.efi` (UKI: jądro, część Linuksa, pliki startowe AROS), `EFI/BOOT/BOOTX64.EFI` = systemd-boot (od razu Kickstart; spacja = menu), `AetherOS/` = dzienniki i ustawienia Wi-Fi |
+  | `AETHEROS_DH0` | DH0: System (SFS) — `SYS:` |
+  | `AETHEROS_DH1` | DH1: Work (SFS), formatowana przy pierwszym starcie |
+
+  Kickstart startuje AROS z `bootdevice=DH0`; `hostdisk.device` i `sfs-handler` są modułami startowymi, więc
+  DH<n>: (z `/dev/aetheros/dh<n>`, dowiązań od procesu 1) są gotowe przed DOS. Nigdy całe dyski Linuksa.
+  Partycja EFI jest w AROS tylko katalogiem `EMU:ESP` (EMU: = wolumin „Linux”, ukryty w Wandererze przez
+  `ENVARC:SYS/Wanderer/hiddenvolumes.prefs`); Prefs/Network zapisują tam sieci Wi-Fi, bo Linux nie czyta SFS.
+  DH0: przygotowuje przy budowaniu sam AROS (`scripts/build-dh0.sh`: AROS hosted pod Xvfb formatuje obraz
+  i kopiuje system).
 
 ## Budowa (Ubuntu 24.04)
 
@@ -65,26 +75,26 @@ z puli źródeł Ubuntu, a zależności (gmp, mpfr, mpc, isl, biblioteki) z repo
 
 | Katalog | Zawartość |
 | --- | --- |
-| `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`) |
+| `scripts/` | przygotowanie źródeł (`bootstrap-sources.sh`, `gh-repack.sh`, `git-file.sh`), budowa (`build-hosted.sh`), obraz (`build-image.sh`, `build-dh0.sh`, `build-usb.sh`, `run-qemu.sh`) |
 | `patches/aros/` | zmiany AetherOS w drzewie AROS (gałąź `aetheros`) |
 | `aros-src/`, `extsrc/`, `ports/`, `build-*/` | pobierane i generowane, poza repozytorium |
 
-## Obraz i test w QEMU (M1)
+## Obraz i test w QEMU
 
 ```
-scripts/build-image.sh     # jądro Ubuntu, initramfs z AROSBootstrap jako /init, partycja AETHEROS_SYS
-scripts/run-qemu.sh
+TARGET=qemu OUT=image-qemu scripts/build-usb.sh   # Kickstart + DH0: + DH1: dla QEMU (VGA bochs, USB)
+scripts/run-qemu.sh                               # UEFI (OVMF), obraz jako pendrive USB
 ```
 
 ## Pendrive do testu na sprzęcie (X280)
 
 ```
-scripts/build-usb.sh       # image-usb/aetheros-usb.img: ESP z UKI (jądro+initramfs+parametry) + AETHEROS_SYS
+scripts/build-usb.sh       # image-usb/aetheros-usb.img (build-image.sh, build-dh0.sh, Kickstart.efi, GPT)
 sudo dd if=image-usb/aetheros-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
 ```
 
-Secure Boot musi być wyłączony. Dziennik startu (log jądra i AROS) zapisuje się na partycji systemu
-jako `aetheros-boot.log` (w AROS: `System:aetheros-boot.log`).
+Secure Boot musi być wyłączony. Dzienniki (start, Wi-Fi) zapisują się na partycji EFI w `AetherOS/`
+(w AROS: `EMU:ESP/AetherOS/aetheros-boot.log`).
 
 ## Uruchomienie w oknie (M0)
 

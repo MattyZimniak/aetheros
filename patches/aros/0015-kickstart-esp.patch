@@ -1,0 +1,247 @@
+From 8f0de5ad3c24609674dd57fcd468fa7cff5a3dc3 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 04:03:15 +0100
+Subject: [PATCH] AetherOS: tryb Kickstart w procesie 1 (AROS startowy z
+ initramfs, partycja EFI jako EMU:ESP, dzienniki i Wi-Fi na ESP)
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 91 ++++++++++++++++++++++--
+ workbench/prefs/network/prefsdata.c      | 24 ++++++-
+ 2 files changed, 109 insertions(+), 6 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index 015d3504..d9a483cf 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -45,6 +45,10 @@
+ #include "aetheros_pid1.h"
+ 
+ #define SYSMNT "/aetheros"
++/* Kickstart: pliki startowe AROS w initramfs (Kickstart.efi), partycja EFI widoczna w AROS jako EMU:ESP */
++#define ESPMNT SYSMNT "/AROS/ESP"
++static int kickstart;
++static char logdir[300] = SYSMNT;   /* dzienniki: partycja systemu albo ESP:AetherOS */
+ 
+ static void say(const char *fmt, ...)
+ {
+@@ -137,9 +141,71 @@ static int find_by_label(const char *label, char *out, size_t len)
+     return found;
+ }
+ 
++/* Partycja EFI z Kickstartem: FAT32 z etykietą AETHEROS (bez udev szukamy jej sami) */
++static int find_esp(char *out, size_t len)
++{
++    DIR *d = opendir("/sys/class/block");
++    struct dirent *e;
++    int found = 0;
++    if (!d)
++        return 0;
++    while (!found && (e = readdir(d)))
++    {
++        char path[300];
++        unsigned char bs[90];
++        if (e->d_name[0] == '.' || !strncmp(e->d_name, "loop", 4) || !strncmp(e->d_name, "ram", 3))
++            continue;
++        snprintf(path, sizeof(path), "/dev/%s", e->d_name);
++        int fd = open(path, O_RDONLY | O_CLOEXEC);
++        if (fd < 0)
++            continue;
++        if (pread(fd, bs, sizeof(bs), 0) == (ssize_t)sizeof(bs) &&
++            !memcmp(bs + 0x52, "FAT32", 5) && !memcmp(bs + 0x47, "AETHEROS   ", 11))
++        {
++            snprintf(out, len, "%s", path);
++            found = 1;
++        }
++        close(fd);
++    }
++    closedir(d);
++    return found;
++}
++
++static int mount_kickstart(void)
++{
++    char dev[256] = "";
++    for (int i = 0; i < 100 && !find_esp(dev, sizeof(dev)); i++)
++    {
++        struct timespec ts = { 0, 100 * 1000 * 1000 };
++        nanosleep(&ts, NULL);
++    }
++    if (!dev[0])
++    {
++        say("nie znaleziono partycji EFI z etykietą AETHEROS");
++        return 0;       /* AROS i tak wystartuje z DH0:, tylko bez dzienników i Wi-Fi na ESP */
++    }
++    mkdir(ESPMNT, 0755);
++    if (mount(dev, ESPMNT, "vfat", MS_NOATIME | MS_NOSUID | MS_NODEV | MS_NOEXEC, "umask=077,shortname=mixed"))
++    {
++        say("nie mogę zamontować partycji EFI %s: %s", dev, strerror(errno));
++        return 0;
++    }
++    mkdir(ESPMNT "/AetherOS", 0700);
++    snprintf(logdir, sizeof(logdir), ESPMNT "/AetherOS");
++    return 0;
++}
++
+ static int mount_system(void)
+ {
+     char dev[256] = "";
++    struct stat kst;
++
++    /* Kickstart.efi niesie AROS startowy w initramfs: nie ma partycji ext4, system jest na DH0: */
++    if (!stat(SYSMNT "/AROS/boot/linux/AROSBootstrap.conf", &kst))
++    {
++        kickstart = 1;
++        return mount_kickstart();
++    }
+     const char *types[] = { "ext4", "squashfs", NULL };
+     int have = cmdline_arg("aetheros.root", dev, sizeof(dev));
+ 
+@@ -247,7 +313,8 @@ static void setup_partitions(void)
+             for (size_t i = 0; empty && i < sizeof(b); i++)
+                 empty = !b[i];
+             close(fd);
+-            snprintf(flag, sizeof(flag), SYSMNT "/AROS/S/AetherOS-Format-%s", name);
++            /* w katalogu EMU: (AROS: EMU:AetherOS-Format-DH<n>), niezależnie od tego, czy SYS: to DH0: */
++            snprintf(flag, sizeof(flag), SYSMNT "/AROS/AetherOS-Format-%s", name);
+             if (empty)
+             {
+                 FILE *f = fopen(flag, "w");
+@@ -339,7 +406,9 @@ static void prepare_display(void)
+    graficzny konsola i tak nie jest widoczna, a plik da się przeczytać z innego komputera. */
+ static void start_log(void)
+ {
+-    int fd = open(SYSMNT "/aetheros-boot.log", O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
++    char path[340];
++    snprintf(path, sizeof(path), "%s/aetheros-boot.log", logdir);
++    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+     if (fd < 0)
+         return;
+     int len = klogctl(10 /* SYSLOG_ACTION_SIZE_BUFFER */, NULL, 0);
+@@ -373,6 +442,7 @@ static void power_off(void)
+     if (cmdline_arg("aetheros.debug", dbg, sizeof(dbg)) && dbg[0] == '1')
+         for (;;)
+             pause();
++    umount2(ESPMNT, MNT_DETACH);
+     umount2(SYSMNT, MNT_DETACH);
+     sync();
+     reboot(RB_POWER_OFF);
+@@ -386,6 +456,7 @@ void aetheros_pid1_reboot(void)
+         return;
+     fflush(NULL);
+     sync();
++    umount2(ESPMNT, MNT_DETACH);
+     umount2(SYSMNT, MNT_DETACH);
+     sync();
+     reboot(RB_AUTOBOOT);
+@@ -409,6 +480,7 @@ static void system_stop(int cmd)
+     sync();
+     usleep(cmd == RB_POWER_OFF ? 1000000 : 500000);   /* SFS w AROS zapisuje bufor po krótkiej bezczynności */
+     sync();
++    umount2(ESPMNT, MNT_DETACH);
+     umount2(SYSMNT, MNT_DETACH);
+     sync();
+     reboot(cmd);
+@@ -518,9 +590,15 @@ static void wpa_write_conf(void)
+     if (fd < 0 || !(out = fdopen(fd, "w")))
+         return;
+     fputs("ctrl_interface=/run/wpa_supplicant\nupdate_config=0\n\n", out);
+-    snprintf(src, sizeof(src), ENVARC_SYS "/Wireless.prefs");
++    /* Kickstart: Prefs/Network zapisuje sieci też na EMU:ESP/AetherOS (Linux nie czyta SFS) */
++    snprintf(src, sizeof(src), ESPMNT "/AetherOS/Wireless.prefs");
+     in = fopen(src, "r");
+     if (!in)
++    {
++        snprintf(src, sizeof(src), ENVARC_SYS "/Wireless.prefs");
++        in = fopen(src, "r");
++    }
++    if (!in)
+     {
+         snprintf(src, sizeof(src), SYSMNT "/AROS/Prefs/Env-Archive/Sys/Wireless.prefs");
+         in = fopen(src, "r");
+@@ -552,7 +630,9 @@ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
+     if (wpa == 0)
+     {
+         /* dziennik obok dziennika startu (bez -d: hasła i klucze się w nim nie pojawiają) */
+-        char *argv[8 + 8 * 8] = { "/usr/sbin/wpa_supplicant", "-t", "-f", SYSMNT "/aetheros-wifi.log", NULL };
++        static char logf[340];
++        snprintf(logf, sizeof(logf), "%s/aetheros-wifi.log", logdir);
++        char *argv[8 + 8 * 8] = { "/usr/sbin/wpa_supplicant", "-t", "-f", logf, NULL };
+         int a = 4;
+         for (int i = 0; i < count && i < 8; i++)
+         {
+@@ -577,6 +657,7 @@ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
+     in = inotify_init1(IN_CLOEXEC);
+     if (in >= 0)
+     {
++        inotify_add_watch(in, ESPMNT "/AetherOS", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+         inotify_add_watch(in, ENVARC_SYS, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+         inotify_add_watch(in, SYSMNT "/AROS/Prefs/Env-Archive/Sys", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+     }
+@@ -810,7 +891,7 @@ int aetheros_pid1_setup(void)
+     prepare_display();
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+-        say("brak katalogu AROS na partycji systemu");
++        say("brak katalogu AROS (partycja systemu albo Kickstart)");
+         return -1;
+     }
+     atexit(power_off);
+diff --git a/workbench/prefs/network/prefsdata.c b/workbench/prefs/network/prefsdata.c
+index 6a9d90b0..9555af4e 100644
+--- a/workbench/prefs/network/prefsdata.c
++++ b/workbench/prefs/network/prefsdata.c
+@@ -7,6 +7,7 @@
+  * ENVARC:Sys/Wireless.prefs; AROS wireless drivers have no hardware access in hosted mode.
+  */
+ #define AETHEROS_LINUX_WIFI
++static void AetherOS_HandOverWireless(void);
+ 
+ #include <proto/dos.h>
+ #include <proto/exec.h>
+@@ -1218,6 +1219,9 @@ enum ErrorCode SaveNetworkPrefs()
+     if (!CopyDefaultConfiguration(PREFS_PATH_ENVARC)) return NOT_COPIED_FILES_ENVARC;
+     if (!WriteNetworkPrefs(PREFS_PATH_ENVARC)) return NOT_SAVED_PREFS_ENVARC;
+     if (!WriteWirelessPrefs(WIRELESS_PATH_ENVARC)) return NOT_SAVED_PREFS_ENVARC;
++#ifdef AETHEROS_LINUX_WIFI
++    AetherOS_HandOverWireless();
++#endif
+     if (!WriteMobilePrefs(MOBILEBB_PATH_ENVARC)) return NOT_SAVED_PREFS_ENVARC;
+     if (!WriteMounts(MOUNT_PATH_STORAGE, PREFS_PATH_ENVARC))
+         return NOT_SAVED_PREFS_ENVARC;
+@@ -1226,14 +1230,32 @@ enum ErrorCode SaveNetworkPrefs()
+     return UseNetworkPrefs();
+ }
+ 
++#ifdef AETHEROS_LINUX_WIFI
++/*
++ * With the AetherOS Kickstart SYS: is SFS, which Linux cannot read: the networks also go to the
++ * EFI partition, seen in AROS as EMU:ESP. Nothing happens when it is not there.
++ */
++#define AETHEROS_WIRELESS_DIR "EMU:ESP/AetherOS"
++static void AetherOS_HandOverWireless(void)
++{
++    BPTR lock = Lock(AETHEROS_WIRELESS_DIR, SHARED_LOCK);
++    if (lock)
++    {
++        UnLock(lock);
++        WriteWirelessPrefs(AETHEROS_WIRELESS_DIR);
++    }
++}
++#endif
++
+ enum ErrorCode UseNetworkPrefs()
+ {
+     if (!CopyDefaultConfiguration(PREFS_PATH_ENV)) return NOT_COPIED_FILES_ENV;
+     if (!WriteNetworkPrefs(PREFS_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+     if (!WriteWirelessPrefs(WIRELESS_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+ #ifdef AETHEROS_LINUX_WIFI
+-    /* AetherOS: the Linux side only sees ENVARC:, so Use also hands the networks over */
++    /* AetherOS: the Linux side cannot read ENV:, so Use also hands the networks over */
+     if (!WriteWirelessPrefs(WIRELESS_PATH_ENVARC)) return NOT_SAVED_PREFS_ENV;
++    AetherOS_HandOverWireless();
+ #endif
+     if (!WriteMobilePrefs(MOBILEBB_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+     if (!RecursiveCreateDir(MOUNT_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+-- 
+2.43.0
+
