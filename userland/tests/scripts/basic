@@ -1,0 +1,32 @@
+; test skryptu: .KEY, zmienne, pętla, przekierowania, If, ENV:, alias, błędy
+.KEY NAME/A,TIMES/N
+Echo "Witaj <NAME>, razy <TIMES$3>"
+Set licznik 0
+Lab petla
+Set licznik `Eval $licznik + 1`
+Echo "runda $licznik"
+If $licznik LT 3 VAL
+  Skip petla BACK
+EndIf
+CD RAM:
+CD
+Echo "zapis do pliku" >T:plik.txt
+Echo "dopisane" >>RAM:T/plik.txt
+If EXISTS T:plik.txt
+  Echo "plik jest"
+Else
+  Echo "pliku brak"
+EndIf
+SetEnv Jezyk polski
+Echo "ENV: $Jezyk"
+Alias wypisz Echo "-> []"
+wypisz test aliasu
+FailAt 21
+NieMaTakiego
+If WARN
+  Echo "kod po błędzie: $RC"
+EndIf
+Echo "*"cudzysłów*" i gwiazdka **"
+Eval 7 * (2 + 4) LFORMAT "wynik %N*N"
+Quit 5
+Echo "tego nie ma"

@@ -44,8 +44,9 @@ $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
 
-test: $(TESTS)
-	@for t in $(TESTS); do echo "== $$t"; ./$$t || exit 1; done
+test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
+	@for t in $(filter-out %/mkvol,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@sh tests/run-shell-tests.sh
 
 clean:
 	rm -rf $(BUILD)

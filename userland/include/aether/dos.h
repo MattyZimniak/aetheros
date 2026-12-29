@@ -18,6 +18,7 @@
 #define AETHER_DOS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define AETHER_NAME_MAX   31          /* longest volume or assign name, without ':' */
 #define AETHER_PATH_MAX   4096
@@ -56,5 +57,24 @@ int aeth_assign(const char *name, const char *hostdir, enum aeth_assign_mode mod
  */
 typedef int (*aeth_device_cb)(char kind, const char *name, const char *hostpath, void *user);
 int aeth_devices(aeth_device_cb cb, void *user);
+
+/*
+ * ReadArgs: command arguments by an AmigaDOS template, e.g. "FROM/M/A,TO/A,ALL/S,BUF=BUFFER/K/N".
+ *   /A required   /K keyword must be given   /S switch   /T toggle   /N number   /M many   /F rest of line
+ * Keywords match without case, as "TO x" or "TO=x"; "A=B" lists aliases. Everything else fills the
+ * items in order; a /M item takes what is left, except what a later /A item needs.
+ * array[i] after the call:  /S /T -> 0 or 1;  /N -> (intptr_t)(long *);  /M -> (intptr_t)(char **), NULL-ended;
+ * others -> (intptr_t)(char *); 0 when not given. Strings point into argv or an internal copy.
+ * Returns 0, or -1 with a message in aeth_fault() ("?" alone prints the template and returns -1, errno 0).
+ */
+int aeth_readargs(const char *tmpl, intptr_t *array, int nitems, int argc, char **argv);
+void aeth_freeargs(void);
+const char *aeth_fault(void);
+
+/* Return codes, as AmigaDOS */
+#define RETURN_OK     0
+#define RETURN_WARN   5
+#define RETURN_ERROR 10
+#define RETURN_FAIL  20
 
 #endif
