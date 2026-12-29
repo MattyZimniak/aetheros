@@ -822,7 +822,7 @@ int main(int argc, char **argv)
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
 
-    font = aeth_default_font();
+    font = aeth_screen_font();
     if (!font)
     {
         fprintf(stderr, "aether-display: brak czcionki FONTS:default.psf\n");

@@ -20,10 +20,15 @@
 #define PEN_TEXT        0x000000u
 #define PEN_HIGHLIGHT   0xFFFFFFu
 
+struct AFontGlyph;
+
 struct AFont
 {
-    int       width, height;       /* cell size */
+    int       width, height;       /* cell size (outline fonts: the advance of "M") */
     int       baseline;            /* from the top */
+    int       size;                /* pixel size */
+    int       outline;             /* 1 = TrueType/OpenType through FreeType + HarfBuzz */
+    /* bitmap (PSF) fonts */
     uint32_t  glyphs;
     uint32_t  bytes_per_glyph;
     unsigned char *bitmaps;
@@ -32,6 +37,10 @@ struct AFont
     uint32_t  map_len;
     void     *mapping;             /* the file */
     size_t    mapsize;
+    /* outline fonts */
+    void     *ft_face, *hb_font;
+    struct AFontGlyph *cache;      /* rendered glyphs, open addressing by glyph index */
+    uint32_t  cache_cap, cache_len;
 };
 
 struct ARastPort
@@ -46,10 +55,17 @@ struct ARastPort
     struct AFont *font;
 };
 
-/* Fonts: a file path ("SYS:Fonts/Terminus16.psf" or a Linux path) */
-struct AFont *aeth_open_font(const char *path);
+/* Fonts, as on the Amiga a name and a size: "FONTS:DejaVuSans.ttf/13", "SYS:Fonts/x.psf" or a Linux
+ * path. TrueType/OpenType fonts are shaped with HarfBuzz and drawn antialiased by FreeType;
+ * PSF bitmap fonts (Terminus) stay as the fallback. Text is UTF-8 everywhere. */
+struct AFont *aeth_open_font(const char *spec);
+struct AFont *aeth_open_font_size(const char *path, int pixels);
 void aeth_close_font(struct AFont *f);
-struct AFont *aeth_default_font(void);        /* FONTS:default.psf, then a built-in 8x8 */
+/* the system default font (fixed width: Shell, text) and the screen font (titles, menus,
+ * gadgets), from ENV:Sys/font.prefs ("system=..." and "screen=..."), else DejaVu Sans Mono 14
+ * and DejaVu Sans 13, else FONTS:default.psf */
+struct AFont *aeth_default_font(void);
+struct AFont *aeth_screen_font(void);
 
 void aeth_init_rastport(struct ARastPort *rp, uint32_t *pixels, int w, int h, int stride);
 void aeth_set_clip(struct ARastPort *rp, int x0, int y0, int x1, int y1);

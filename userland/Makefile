@@ -9,6 +9,10 @@ CC      ?= cc
 CFLAGS  ?= -O2 -g
 CFLAGS  += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -fPIC -Iinclude -pthread
 LDFLAGS ?=
+# libaether's graphics: FreeType renders, HarfBuzz shapes
+FONTPKG := freetype2 harfbuzz
+FONTCFLAGS := $(shell pkg-config --cflags $(FONTPKG))
+GFXLIBS := $(shell pkg-config --libs $(FONTPKG))
 
 BUILD   := build
 LIBSRC  := $(wildcard lib/*.c)
@@ -24,7 +28,7 @@ DISPSRC := $(wildcard display/*.c)
 
 $(BUILD)/System/aether-display: $(DISPSRC) display/display.h lib/display_proto.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(shell pkg-config --cflags libdrm) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs libdrm) $(LDFLAGS)
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags libdrm) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs libdrm) $(GFXLIBS) $(LDFLAGS)
 
 all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
 
@@ -37,16 +41,18 @@ $(BUILD)/%.o: %.c $(wildcard include/aether/*.h)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD)/lib/font_ft.o: CFLAGS += $(FONTCFLAGS)
+
 $(BUILD)/libaether.a: $(LIBOBJ)
 	ar rcs $@ $^
 
 $(BUILD)/libaether.so: $(LIBOBJ)
-	$(CC) -shared -Wl,-soname,libaether.so.0 -o $@ $^ $(LDFLAGS)
+	$(CC) -shared -Wl,-soname,libaether.so.0 -o $@ $^ $(GFXLIBS) $(LDFLAGS)
 
 # SYS:System programs
 $(BUILD)/System/%: system/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 # C: commands, linked statically with libaether for now
 $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
@@ -55,7 +61,7 @@ $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
 	@for t in $(filter-out %/mkvol %/display_demo %/console_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done

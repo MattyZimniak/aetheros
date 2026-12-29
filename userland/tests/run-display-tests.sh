@@ -7,6 +7,7 @@ T=$(mktemp -d /tmp/aether-dt.XXXXXX)
 export AETHER_RUN="$T/run"
 mkdir -p "$AETHER_RUN" "$T/shots" "$T/sys/C" "$T/sys/Fonts" "$T/sys/S"
 cp fonts/Uni2-Terminus16.psf "$T/sys/Fonts/default.psf"
+cp fonts/*.ttf "$T/sys/Fonts/"
 cp "$B"/C/* "$T/sys/C/"
 printf 'Prompt "%%N.%%S> "\n' > "$T/sys/S/Shell-Startup"
 "$B/tests/mkvol" "$AETHER_RUN" >/dev/null

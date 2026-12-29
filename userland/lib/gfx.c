@@ -6,7 +6,11 @@
 #include <aether/graphics.h>
 #include <aether/dos.h>
 
+#include "font_internal.h"
+
+#include <ctype.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -50,11 +54,12 @@ static int cmp_u32(const void *a, const void *b)
     return (x > y) - (x < y);
 }
 
-struct AFont *aeth_open_font(const char *path)
+static struct AFont *open_psf(const char *path);
+
+struct AFont *aeth_open_font_size(const char *path, int pixels)
 {
     char host[AETHER_PATH_MAX];
-    struct stat st;
-    int fd;
+    unsigned char magic[4] = { 0 };
 
     if (path[0] != '/')
     {
@@ -62,6 +67,46 @@ struct AFont *aeth_open_font(const char *path)
             return NULL;
         path = host;
     }
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return NULL;
+    ssize_t got = read(fd, magic, 4);
+    close(fd);
+    if (got < 4)
+        return NULL;
+    int outline = !memcmp(magic, "\0\1\0\0", 4) || !memcmp(magic, "OTTO", 4) ||
+                  !memcmp(magic, "true", 4) || !memcmp(magic, "ttcf", 4);
+    if (!outline)
+        return open_psf(path);
+    struct AFont *f = calloc(1, sizeof(*f));
+    if (font_ft_open(f, path, pixels > 0 ? pixels : 13) < 0)
+    {
+        free(f);
+        return NULL;
+    }
+    return f;
+}
+
+/* "name/size" as Amiga font names (topaz.font/8); the size is ignored for bitmap fonts */
+struct AFont *aeth_open_font(const char *spec)
+{
+    char name[AETHER_PATH_MAX];
+    int size = 0;
+    snprintf(name, sizeof(name), "%s", spec);
+    char *slash = strrchr(name, '/');
+    if (slash && slash[1] && strspn(slash + 1, "0123456789") == strlen(slash + 1))
+    {
+        size = atoi(slash + 1);
+        *slash = 0;
+    }
+    return aeth_open_font_size(name, size);
+}
+
+static struct AFont *open_psf(const char *path)
+{
+    struct stat st;
+    int fd;
+
     fd = open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0 || fstat(fd, &st) < 0 || st.st_size < (off_t)sizeof(struct psf2))
     {
@@ -96,6 +141,7 @@ struct AFont *aeth_open_font(const char *path)
     struct AFont *f = calloc(1, sizeof(*f));
     f->width = (int)h.width;
     f->height = (int)h.height;
+    f->size = (int)h.height;
     f->baseline = (int)h.height - (int)h.height / 5;
     f->glyphs = h.length;
     f->bytes_per_glyph = h.charsize;
@@ -171,22 +217,70 @@ void aeth_close_font(struct AFont *f)
 {
     if (!f)
         return;
+    if (f->outline)
+    {
+        font_ft_close(f);
+        free(f);
+        return;
+    }
     munmap(f->mapping, f->mapsize);
     free(f->map_cp);
     free(f->map_glyph);
     free(f);
 }
 
+/* ENV:Sys/font.prefs: lines "system=DejaVuSansMono.ttf/14", "screen=DejaVuSans.ttf/13"; names
+ * without a volume are in FONTS: */
+static struct AFont *prefs_font(const char *key, const char *fallback)
+{
+    char line[512], spec[600];
+    struct AFont *f = NULL;
+    char host[AETHER_PATH_MAX];
+    FILE *fp = aeth_resolve("ENV:Sys/font.prefs", ARF_EXISTING, host, sizeof(host)) == 0 ? fopen(host, "r") : NULL;
+    size_t kl = strlen(key);
+    while (fp && !f && fgets(line, sizeof(line), fp))
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        if (strncasecmp(line, key, kl) || line[kl] != '=')
+            continue;
+        const char *v = line + kl + 1;
+        while (isspace((unsigned char)*v))
+            v++;
+        if (strchr(v, ':') || v[0] == '/')
+            snprintf(spec, sizeof(spec), "%s", v);
+        else
+            snprintf(spec, sizeof(spec), "FONTS:%s", v);
+        f = aeth_open_font(spec);
+    }
+    if (fp)
+        fclose(fp);
+    if (!f)
+        f = aeth_open_font(fallback);
+    if (!f)
+        f = aeth_open_font("FONTS:default.psf");
+    return f;
+}
+
 struct AFont *aeth_default_font(void)
 {
     static struct AFont *def;
     if (!def)
-        def = aeth_open_font("FONTS:default.psf");
+        def = prefs_font("system", "FONTS:DejaVuSansMono.ttf/14");
+    return def;
+}
+
+struct AFont *aeth_screen_font(void)
+{
+    static struct AFont *def;
+    if (!def)
+        def = prefs_font("screen", "FONTS:DejaVuSans.ttf/13");
     return def;
 }
 
 static int glyph_of(struct AFont *f, uint32_t cp)
 {
+    if (f->outline)
+        return -1;
     if (!f->map_len)
         return cp < f->glyphs ? (int)cp : -1;
     uint32_t lo = 0, hi = f->map_len;
@@ -280,7 +374,11 @@ void aeth_bevel(struct ARastPort *rp, int x, int y, int w, int h, int recessed)
 
 int aeth_text_length(struct AFont *f, const char *s, int n)
 {
-    const char *end = s + (n < 0 ? (int)strlen(s) : n);
+    if (n < 0)
+        n = (int)strlen(s);
+    if (f && f->outline)
+        return font_ft_length(f, s, n);
+    const char *end = s + n;
     int count = 0;
     while (s < end)
     {
@@ -293,7 +391,14 @@ int aeth_text_length(struct AFont *f, const char *s, int n)
 void aeth_text(struct ARastPort *rp, const char *s, int n)
 {
     struct AFont *f = rp->font;
-    const char *end = s + (n < 0 ? (int)strlen(s) : n);
+    if (n < 0)
+        n = (int)strlen(s);
+    if (f && f->outline)
+    {
+        font_ft_text(rp, s, n);
+        return;
+    }
+    const char *end = s + n;
     int top = rp->y - (f ? f->baseline : 7);
 
     while (s < end)

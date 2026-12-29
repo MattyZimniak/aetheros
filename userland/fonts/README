@@ -1,3 +1,10 @@
-Terminus bitmap fonts (PSF2, Unicode), from the Debian/Ubuntu console-setup-linux package.
-Terminus Font is (C) Dimitar Toshkov Zhekov, licensed under the SIL Open Font License 1.1.
-They go to SYS:Fonts; default.psf is a copy of the one chosen for the screen.
+Fonts for SYS:Fonts.
+
+DejaVu Sans and DejaVu Sans Mono (TrueType; Bitstream Vera licence with DejaVu changes,
+see LICENSE-DejaVu.txt), from the Debian/Ubuntu fonts-dejavu-core package. Defaults:
+system font (Shell, text) DejaVuSansMono.ttf/14, screen font (titles, menus, gadgets)
+DejaVuSans.ttf/13; ENV:Sys/font.prefs can change them ("system=..." / "screen=...").
+
+Terminus bitmap fonts (PSF, Unicode), from the console-setup-linux package; Terminus Font is
+(C) Dimitar Toshkov Zhekov, licensed under the SIL Open Font License 1.1. default.psf is a copy
+of one of them, used when no outline font can be opened.
