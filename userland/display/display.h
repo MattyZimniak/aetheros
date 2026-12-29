@@ -43,6 +43,7 @@ int  in_read(int fd, struct input_event_out *ev, int max);   /* events decoded f
 void in_rescan(void);                                  /* without udev: devices added later */
 void in_set_screen(int w, int h);                      /* for absolute pointers */
 void in_suspend(int on);
+void in_reload(void);                                  /* ENV:Sys/keyboard.prefs, pointer.prefs changed */
 void in_test_key(int code, int down, char *text, size_t size, uint32_t *q);   /* test mode */                               /* release the devices (sleep, VT switch) */
 
 #endif

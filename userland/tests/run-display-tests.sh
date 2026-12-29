@@ -11,6 +11,7 @@ cp fonts/*.ttf "$T/sys/Fonts/"
 cp "$B"/C/* "$T/sys/C/"
 printf 'Prompt "%%N.%%S> "\n' > "$T/sys/S/Shell-Startup"
 "$B/tests/mkvol" "$AETHER_RUN" >/dev/null
+mkdir -p "$AETHER_RUN/ram/Env/Sys" "$AETHER_RUN/ram/T" "$AETHER_RUN/work"
 ln -sfn "$T/sys" "$AETHER_RUN/vol/System"
 for a in SYS:System C:System/C FONTS:System/Fonts S:System/S; do
     n=${a%%:*}; d=${a#*:}
@@ -36,6 +37,11 @@ mkdir -p "$T/sys/System"
 cp "$B/System/Console" "$T/sys/System/"
 "$B/tests/wb_test" "$B/System/Workbench" "$T/shots/wb"
 echo "workbench: ok"
+
+mkdir -p "$T/sys/Prefs/Env-Archive/Sys"
+printf '%s\n' "$T/sys/Prefs/Env-Archive" > "$AETHER_RUN/assign/ENVARC"
+"$B/tests/prefs_test" "$B/Prefs" "$T/shots/prefs" || { [ -n "$KEEP_SHOTS" ] && cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; exit 1; }
+echo "prefs: ok"
 
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"

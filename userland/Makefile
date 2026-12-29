@@ -21,7 +21,8 @@ TESTS   := $(patsubst tests/%.c,$(BUILD)/tests/%,$(wildcard tests/*.c))
 
 CMDS    := $(patsubst c/%.c,$(BUILD)/C/%,$(wildcard c/*.c))
 SYSPROGS := $(patsubst system/%.c,$(BUILD)/System/%,$(wildcard system/*.c))
-PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS)
+PREFSPROGS := $(patsubst prefs/%.c,$(BUILD)/Prefs/%,$(wildcard prefs/*.c))
+PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS) $(PREFSPROGS)
 
 DISPSRC := $(wildcard display/*.c)
 DISPPKG := libdrm libinput libudev xkbcommon
@@ -55,6 +56,11 @@ $(BUILD)/System/%: system/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
+# SYS:Prefs programs
+$(BUILD)/Prefs/%: prefs/%.c prefs/prefsui.h $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
+
 # C: commands, linked statically with libaether for now
 $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
@@ -65,7 +71,7 @@ $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
-	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test %/prefs_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
 	@sh tests/run-shell-tests.sh
 	@BUILD=$(BUILD) sh tests/run-display-tests.sh
 

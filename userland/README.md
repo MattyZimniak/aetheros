@@ -41,3 +41,16 @@ egzemplarz z tym samym `mn_ID`. Największa wiadomość: 64 KB; większe dane p�
 Pomiar (29.12.2026, maszyna wirtualna z 2 rdzeniami): wymiana tam i z powrotem między dwoma
 procesami trwa 6,7 µs na jednym rdzeniu (zwykły potok Linuksa: 2,5 µs) i 32 µs między rdzeniami
 (potok: 24 µs). Na prawdziwym sprzęcie budzenie między rdzeniami jest kilka razy szybsze.
+
+## N3: Workbench, Prefs, gadżety
+
+- `include/aether/gadtools.h`, `lib/gadtools.c` — gadżety AmigaOS 3.x: przycisk, checkbox, cycle,
+  pole tekstowe (UTF-8, hasło), liczba, suwak, lista, MX, tekst; requestery `ag_easy_request`,
+  `ag_string_request`.
+- Menu okien (`aeth_set_menu`, `ANewMenu`): pasek menu ekranu pod prawym przyciskiem, podmenu,
+  znaczniki, skróty Amiga+klawisz (prawy lub lewy klawisz Windows).
+- `include/aether/prefs.h`, `lib/prefs.c` — pliki ENV:Sys / ENVARC:Sys (Zapisz / Użyj).
+- `SYS:System/Workbench` — woluminy na tle, szuflady (ikony / nazwy), uruchamianie, menu
+  Workbench / Okno / Ikony / Narzędzia, odświeżanie przez inotify. `C:LoadWB`, `C:NewShell`.
+- `SYS:Prefs/Input` (układ XKB, powtarzanie, touchpad — od razu), `SYS:Prefs/Font`,
+  `SYS:Prefs/Network` (Wi-Fi: lista sieci, hasło wpisuje użytkownik, plik 0600; Użyj = tylko w RAM).

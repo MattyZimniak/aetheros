@@ -43,6 +43,7 @@ static uint32_t qual;
 static int screen_w = 1024, screen_h = 768;
 static int repeat_fd = -1, repeat_key = -1, repeat_delay = 400, repeat_rate = 25;
 static double frac_x, frac_y, scroll_acc;
+static struct libinput_device *devices[64];   /* for applying new settings to all of them */
 
 static struct
 {
@@ -404,6 +405,23 @@ int in_read(int fd, struct input_event_out *out, int max)
                     libinput_device_has_capability(d, LIBINPUT_DEVICE_CAP_POINTER) ? " [wskaźnik]" : "",
                     libinput_device_config_tap_get_finger_count(d) > 0 ? " [touchpad]" : "");
             configure(d);
+            for (int k = 0; k < 64; k++)
+                if (!devices[k])
+                {
+                    devices[k] = libinput_device_ref(d);
+                    break;
+                }
+            break;
+        }
+        case LIBINPUT_EVENT_DEVICE_REMOVED:
+        {
+            struct libinput_device *d = libinput_event_get_device(e);
+            for (int k = 0; k < 64; k++)
+                if (devices[k] == d)
+                {
+                    libinput_device_unref(d);
+                    devices[k] = NULL;
+                }
             break;
         }
         case LIBINPUT_EVENT_KEYBOARD_KEY:
@@ -500,4 +518,41 @@ void in_test_key(int code, int down, char *text, size_t size, uint32_t *q)
     if (b)
         qual = down ? (qual | b) : (qual & ~b);
     *q = qual;
+}
+
+/* Prefs/Input saved: the keymap again, the repeat, every device's settings */
+void in_reload(void)
+{
+    kb_variant[0] = 0;
+    kb_options[0] = 0;
+    prefs("ENV:Sys/keyboard.prefs", kb_pref);
+    prefs("ENV:Sys/pointer.prefs", ptr_pref);
+    struct xkb_state *old_state = kstate;
+    struct xkb_keymap *old_map = keymap;
+    struct xkb_context *old_ctx = xkb;
+    kstate = NULL;
+    keymap = NULL;
+    xkb = NULL;
+    if (keymap_open() < 0)
+    {
+        /* keep what worked */
+        if (kstate) xkb_state_unref(kstate);
+        if (keymap) xkb_keymap_unref(keymap);
+        if (xkb) xkb_context_unref(xkb);
+        kstate = old_state;
+        keymap = old_map;
+        xkb = old_ctx;
+    }
+    else
+    {
+        if (old_state) xkb_state_unref(old_state);
+        if (old_map) xkb_keymap_unref(old_map);
+        if (old_ctx) xkb_context_unref(old_ctx);
+    }
+    repeat_arm(-1);
+    for (int k = 0; k < 64; k++)
+        if (devices[k])
+            configure(devices[k]);
+    fprintf(stderr, "aether-display: nowe ustawienia wejścia (klawiatura %s%s%s)\n", kb_layout,
+            kb_variant[0] ? " " : "", kb_variant);
 }

@@ -790,12 +790,18 @@ static void wpa_write_conf(void)
     if (fd < 0 || !(out = fdopen(fd, "w")))
         return;
     fputs("ctrl_interface=/run/wpa_supplicant\nupdate_config=0\n\n", out);
-    /* Kickstart: Prefs/Network zapisuje sieci też na EMU:ESP/AetherOS (Linux nie czyta SFS) */
-    snprintf(src, sizeof(src), ESPMNT "/AetherOS/Wireless.prefs");
+    /* ENV: (Prefs/Network "Użyj": only until switched off, in RAM), then ENVARC: ("Zapisz"),
+     * then the ESP (images from the AROS time) */
+    snprintf(src, sizeof(src), ENVDIR "/Sys/Wireless.prefs");
     in = fopen(src, "r");
     if (!in)
     {
         snprintf(src, sizeof(src), ENVARC_SYS "/Wireless.prefs");
+        in = fopen(src, "r");
+    }
+    if (!in)
+    {
+        snprintf(src, sizeof(src), ESPMNT "/AetherOS/Wireless.prefs");
         in = fopen(src, "r");
     }
     if (in)
@@ -971,6 +977,8 @@ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
     {
         inotify_add_watch(in, ESPMNT "/AetherOS", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
         inotify_add_watch(in, ENVARC_SYS, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+        mkdir(ENVDIR "/Sys", 0755);
+        inotify_add_watch(in, ENVDIR "/Sys", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
     }
     /* co 5 s stan i lista sieci; nowe skanowanie co 30 s, a bez połączenia co 10 s */
     for (unsigned tick = 0;; tick++)
@@ -1357,6 +1365,8 @@ int main(int argc, char **argv)
         char *cp[] = { SYSMNT "/SYS/C/Copy", "ENVARC:", "ENV:", "ALL", "QUIET", NULL };
         if (!access(cp[0], X_OK))
             run_wait(cp);
+        /* the Wi-Fi passwords stay readable only by root, in RAM: too */
+        chmod(ENVDIR "/Sys/Wireless.prefs", 0600);
     }
     /* LIBS: holds the shared libraries of SYS:System programs (display, fonts, input) */
     setenv("LD_LIBRARY_PATH", SYSMNT "/SYS/Libs", 1);

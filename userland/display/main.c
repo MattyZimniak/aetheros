@@ -27,6 +27,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -1031,6 +1032,21 @@ int main(int argc, char **argv)
 
     in_set_screen(out.width, out.height);
     in_open();
+    /* settings: Prefs/Input writes ENV:Sys; the input follows at once */
+    int env_fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    {
+        char envsys[AETHER_PATH_MAX];
+        if (aeth_resolve("ENV:", ARF_EXISTING, envsys, sizeof(envsys)) == 0)
+        {
+            strncat(envsys, "/Sys", sizeof(envsys) - strlen(envsys) - 1);
+            mkdir(envsys, 0755);
+            if (env_fd >= 0 && inotify_add_watch(env_fd, envsys, IN_CLOSE_WRITE | IN_MOVED_TO) < 0)
+            {
+                close(env_fd);
+                env_fd = -1;
+            }
+        }
+    }
     damage(0, 0, out.width, out.height);
     compose();
     fprintf(stderr, "aether-display: %s %dx%d, czcionka %dx%d\n", out.name, out.width, out.height, font->width, font->height);
@@ -1038,8 +1054,8 @@ int main(int argc, char **argv)
     int rescan = 0;
     while (!quit)
     {
-        struct pollfd pfd[1 + MAXCLIENTS + 32];
-        int kind[1 + MAXCLIENTS + 32], idx[1 + MAXCLIENTS + 32];
+        struct pollfd pfd[2 + MAXCLIENTS + 32];
+        int kind[2 + MAXCLIENTS + 32], idx[2 + MAXCLIENTS + 32];
         int n = 0;
         pfd[n].fd = listen_fd; pfd[n].events = POLLIN; kind[n] = 0; idx[n++] = 0;
         for (int i = 0; i < MAXCLIENTS; i++)
@@ -1051,6 +1067,10 @@ int main(int argc, char **argv)
         for (int i = 0; i < ni; i++)
         {
             pfd[n].fd = infd[i]; pfd[n].events = POLLIN; kind[n] = 2; idx[n++] = i;
+        }
+        if (env_fd >= 0)
+        {
+            pfd[n].fd = env_fd; pfd[n].events = POLLIN; kind[n] = 3; idx[n++] = 0;
         }
         int r = poll(pfd, (nfds_t)n, 2000);
         if (r < 0 && errno != EINTR)
@@ -1080,6 +1100,21 @@ int main(int argc, char **argv)
             }
             else if (kind[i] == 1)
                 client_msg(idx[i]);
+            else if (kind[i] == 3)
+            {
+                char buf[2048] __attribute__((aligned(__alignof__(struct inotify_event))));
+                ssize_t got = read(env_fd, buf, sizeof(buf));
+                int reload = 0;
+                for (char *q = buf; got > 0 && q < buf + got;)
+                {
+                    struct inotify_event *ie = (struct inotify_event *)q;
+                    if (ie->len && (!strcmp(ie->name, "keyboard.prefs") || !strcmp(ie->name, "pointer.prefs")))
+                        reload = 1;
+                    q += sizeof(*ie) + ie->len;
+                }
+                if (reload)
+                    in_reload();
+            }
             else
             {
                 struct input_event_out ev[128];
