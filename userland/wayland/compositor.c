@@ -33,6 +33,7 @@
 #include "comp.h"
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
+#include "server-decoration-protocol.h"
 
 #define TITLE_MAX 128
 
@@ -963,6 +964,34 @@ static void deco_get(struct wl_client *c, struct wl_resource *r, uint32_t id, st
 
 static const struct zxdg_decoration_manager_v1_interface decomgr_impl = { destroy_resource, deco_get };
 
+/* KDE server decoration (GTK 3, Qt 5): the same answer — the frame is ours */
+static void kde_release(struct wl_client *c, struct wl_resource *r)
+{
+    (void)c;
+    wl_resource_destroy(r);
+}
+static void kde_request_mode(struct wl_client *c, struct wl_resource *r, uint32_t mode)
+{
+    (void)c; (void)mode;
+    org_kde_kwin_server_decoration_send_mode(r, ORG_KDE_KWIN_SERVER_DECORATION_MODE_SERVER);
+}
+static const struct org_kde_kwin_server_decoration_interface kde_deco_impl = { kde_release, kde_request_mode };
+static void kde_create(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface)
+{
+    (void)surface;
+    struct wl_resource *d = wl_resource_create(c, &org_kde_kwin_server_decoration_interface, wl_resource_get_version(r), id);
+    wl_resource_set_implementation(d, &kde_deco_impl, NULL, NULL);
+    org_kde_kwin_server_decoration_send_mode(d, ORG_KDE_KWIN_SERVER_DECORATION_MODE_SERVER);
+}
+static const struct org_kde_kwin_server_decoration_manager_interface kde_mgr_impl = { kde_create };
+static void bind_kde_decoration(struct wl_client *c, void *data, uint32_t version, uint32_t id)
+{
+    (void)data;
+    struct wl_resource *r = wl_resource_create(c, &org_kde_kwin_server_decoration_manager_interface, (int)version, id);
+    wl_resource_set_implementation(r, &kde_mgr_impl, NULL, NULL);
+    org_kde_kwin_server_decoration_manager_send_default_mode(r, ORG_KDE_KWIN_SERVER_DECORATION_MANAGER_MODE_SERVER);
+}
+
 static void bind_decoration(struct wl_client *c, void *data, uint32_t version, uint32_t id)
 {
     struct wl_resource *r = wl_resource_create(c, &zxdg_decoration_manager_v1_interface, (int)version, id);
@@ -1196,6 +1225,7 @@ int main(int argc, char **argv)
     wl_global_create(display, &wl_output_interface, 4, NULL, bind_output);
     wl_global_create(display, &xdg_wm_base_interface, 5, NULL, bind_wm);
     wl_global_create(display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration);
+    wl_global_create(display, &org_kde_kwin_server_decoration_manager_interface, 1, NULL, bind_kde_decoration);
     wl_global_create(display, &wl_data_device_manager_interface, 3, NULL, bind_ddm);
     wl_event_loop_add_fd(loop, aeth_intuition_fd(), WL_EVENT_READABLE, intuition_ready, NULL);
     /* X11 programs: Xwayland without a root window, if it is there */
