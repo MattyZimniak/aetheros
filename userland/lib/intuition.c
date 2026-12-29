@@ -485,3 +485,56 @@ struct AWindow *aeth_window_at(int sx, int sy, int *lx, int *ly, int *other)
     if (ly) *ly = m.d;
     return m.win > 0 ? by_id(m.win) : NULL;
 }
+
+/* ------------------------------------------------------------------ size and place */
+
+int aeth_size_window(struct AWindow *w, int width, int height)
+{
+    struct dmsg m = { .type = DM_SET_SIZE, .win = w->id, .c = width, .d = height };
+    int fd = -1;
+    if (send_dmsg(&m) < 0)
+        return -1;
+    /* the answer with the new buffer; other windows' new sizes on the way are applied too */
+    for (;;)
+    {
+        if (wait_reply(DM_NEWSIZE, &m, &fd) < 0)
+            return -1;
+        struct AWindow *t = by_id(m.win);
+        if (t && fd >= 0)
+            map_buffer(t, fd, m.c, m.d);
+        else if (fd >= 0)
+            close(fd);
+        if (t == w)
+            return 0;
+    }
+}
+
+void aeth_move_window(struct AWindow *w, int x, int y)
+{
+    struct dmsg m = { .type = DM_MOVE_WINDOW, .win = w->id, .a = x, .b = y };
+    send_dmsg(&m);
+}
+
+struct AWindow *aeth_open_popup(struct AWindow *parent, int x, int y, int w, int h, uint32_t idcmp)
+{
+    struct dmsg m = { .type = DM_OPEN_WINDOW, .win = parent->id, .a = x, .b = y, .c = w, .d = h,
+                      .e = WFLG_POPUP | WFLG_BORDERLESS | WFLG_ACTIVATE | WFLG_REPORTMOUSE, .f = idcmp };
+    int fd, slot;
+    for (slot = 0; slot < MAX_WINDOWS && windows[slot]; slot++)
+        ;
+    if (slot == MAX_WINDOWS || send_dmsg(&m) < 0 || wait_reply(DM_WINDOW, &m, &fd) < 0 || m.a < 0 || fd < 0)
+        return NULL;
+    struct AWindow *win = calloc(1, sizeof(*win));
+    win->id = m.win;
+    win->fd = -1;
+    win->Flags = WFLG_POPUP | WFLG_BORDERLESS;
+    win->IDCMP = idcmp;
+    if (map_buffer(win, fd, m.c, m.d) < 0)
+    {
+        close(fd);
+        free(win);
+        return NULL;
+    }
+    windows[slot] = win;
+    return win;
+}

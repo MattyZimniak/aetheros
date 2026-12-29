@@ -27,6 +27,8 @@ enum
     DM_CLIP_GET,            /* -> DM_CLIP */
     DM_DRAG_IMAGE,          /* a,b = w,h (0 = none), c,d = hot spot; with a memfd of w*h ARGB pixels */
     DM_WIN_AT,              /* a,b = screen x,y -> DM_WIN_AT_R */
+    DM_SET_SIZE,            /* win, c,d = new inner w,h -> DM_NEWSIZE (always, with the buffer) */
+    DM_MOVE_WINDOW,         /* win, a,b = new outer x,y on the screen */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */

@@ -90,10 +90,10 @@ static size_t clip_len;
 
 /* ------------------------------------------------------------------ geometry */
 
-static int b_left(struct win *w)   { return (w->flags & WFLG_BORDERLESS) ? 0 : 4; }
-static int b_top(struct win *w)    { return (w->flags & WFLG_BORDERLESS) ? 0 : font->height + 6; }
-static int b_right(struct win *w)  { return (w->flags & WFLG_BORDERLESS) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 18 : 4; }
-static int b_bottom(struct win *w) { return (w->flags & WFLG_BORDERLESS) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 10 : 4; }
+static int b_left(struct win *w)   { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : 4; }
+static int b_top(struct win *w)    { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : font->height + 6; }
+static int b_right(struct win *w)  { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 18 : 4; }
+static int b_bottom(struct win *w) { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 10 : 4; }
 static int outer_w(struct win *w)  { return w->iw + b_left(w) + b_right(w); }
 static int outer_h(struct win *w)  { return w->ih + b_top(w) + b_bottom(w); }
 static int gad_w(struct win *w)    { return b_top(w) + 4; }   /* title bar gadgets are a little wider than high */
@@ -171,7 +171,7 @@ static void draw_window(struct win *w)
     int ox = w->x, oy = w->y, ow = outer_w(w), oh = outer_h(w);
     int bt = b_top(w), bl = b_left(w), br = b_right(w), bb = b_bottom(w);
 
-    if (!(w->flags & WFLG_BORDERLESS))
+    if (!(w->flags & (WFLG_BORDERLESS | WFLG_POPUP)))
     {
         int act = (w == active);
         /* frame */
@@ -651,6 +651,31 @@ static void client_msg(int ci)
             }
         }
         break;
+    case DM_SET_SIZE:
+        if (w && m.c > 0 && m.d > 0 && m.c <= 8192 && m.d <= 8192)
+        {
+            damage_win(w);
+            if (new_buffer(w, m.c, m.d) == 0)
+            {
+                struct dmsg r = { .type = DM_NEWSIZE, .win = w->id, .c = m.c, .d = m.d, .a = 1 };
+                send_msg(ci, &r, w->memfd);
+            }
+            if (!(w->flags & WFLG_POPUP))
+                clamp_pos(w);
+            damage_win(w);
+        }
+        break;
+    case DM_MOVE_WINDOW:
+        if (w)
+        {
+            damage_win(w);
+            w->x = m.a;
+            w->y = m.b;
+            if (!(w->flags & WFLG_POPUP))
+                clamp_pos(w);
+            damage_win(w);
+        }
+        break;
     case DM_WIN_AT:
     {
         struct dmsg r = { .type = DM_WIN_AT_R, .win = 0 };
@@ -695,7 +720,14 @@ static void client_msg(int ci)
             if (ih > out.height - bar_h - b_top(nw) - b_bottom(nw)) ih = out.height - bar_h - b_top(nw) - b_bottom(nw);
             if (new_buffer(nw, iw, ih) == 0)
             {
-                if (m.a < 0 || m.b < 0)
+                struct win *parent = (nw->flags & WFLG_POPUP) ? by_id(ci, m.win) : NULL;
+                if (parent)
+                {
+                    /* a popup: placed against its parent's inside */
+                    nw->x = parent->x + b_left(parent) + m.a;
+                    nw->y = parent->y + b_top(parent) + m.b;
+                }
+                else if (m.a < 0 || m.b < 0)
                 {
                     /* cascade from the top left */
                     static int cascade;
@@ -708,7 +740,16 @@ static void client_msg(int ci)
                     nw->x = m.a;
                     nw->y = m.b;
                 }
-                clamp_pos(nw);
+                if (nw->flags & WFLG_POPUP)
+                {
+                    /* inside the screen, as a menu: moved, not shrunk */
+                    if (nw->x + outer_w(nw) > out.width) nw->x = out.width - outer_w(nw);
+                    if (nw->y + outer_h(nw) > out.height) nw->y = out.height - outer_h(nw);
+                    if (nw->x < 0) nw->x = 0;
+                    if (nw->y < 0) nw->y = 0;
+                }
+                else
+                    clamp_pos(nw);
                 nw->zx = 0;
                 nw->zy = bar_h;
                 nw->ziw = out.width - b_left(nw) - b_right(nw);
@@ -938,7 +979,7 @@ static void button(int b, int down)
         int lx = px - w->x, ly = py - w->y;
         int gw = gad_w(w), ow = outer_w(w), oh = outer_h(w);
         grab = w;
-        if (!(w->flags & WFLG_BORDERLESS) && ly < b_top(w))
+        if (!(w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) && ly < b_top(w))
         {
             int right = ow;
             if ((w->flags & WFLG_CLOSEGADGET) && lx < gw) { mode = CLOSE_PRESS; damage_win(w); return; }

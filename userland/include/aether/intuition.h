@@ -22,6 +22,7 @@
 #define WFLG_BORDERLESS     0x0800
 #define WFLG_BACKDROP       0x0100
 #define WFLG_REPORTMOUSE    0x0200
+#define WFLG_POPUP          0x10000   /* a menu or tooltip: x,y relative to the parent's inside, no border */
 #define WFLG_STANDARD       (WFLG_SIZEGADGET | WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE)
 
 /* IDCMP classes */
@@ -142,6 +143,11 @@ struct AWindow *aeth_open_window(int x, int y, int w, int h, const char *title, 
 void aeth_close_window(struct AWindow *w);
 void aeth_set_window_title(struct AWindow *w, const char *title);
 void aeth_set_screen_title(struct AWindow *w, const char *title);   /* shown while w is active */
+/* a new size for the inside (the buffer changes: w->rp is new); 0 = done */
+int  aeth_size_window(struct AWindow *w, int width, int height);
+void aeth_move_window(struct AWindow *w, int x, int y);
+/* a menu / tooltip window at x,y inside the parent */
+struct AWindow *aeth_open_popup(struct AWindow *parent, int x, int y, int w, int h, uint32_t idcmp);
 void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height);   /* show what changed */
 
 /* Messages: NULL when none waits; the message stays valid until the next call */

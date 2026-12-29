@@ -1314,6 +1314,21 @@ static int start_display(void)
     return -1;
 }
 
+/* aether-wayland: Linux programs in AetherOS windows; every program started from here knows where
+ * it is (WAYLAND_DISPLAY, XDG_RUNTIME_DIR) */
+static pid_t wayland = -1;
+
+static void start_wayland(void)
+{
+    static char *wv[] = { "aether-wayland", NULL };
+    if (access(SYSMNT "/SYS/System/aether-wayland", X_OK))
+        return;
+    mkdir(RUNDIR "/xdg", 0700);
+    setenv("XDG_RUNTIME_DIR", RUNDIR "/xdg", 1);
+    setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    wayland = spawn_detached(SYSMNT "/SYS/System/aether-wayland", wv);
+}
+
 /* the Workbench, started by LoadWB (its parent ends, so it is ours to reap) */
 static int workbench_pid(void)
 {
@@ -1420,6 +1435,8 @@ int main(int argc, char **argv)
     pid_t console = -1;
     int windowed = start_display() == 0;
     if (windowed)
+        start_wayland();
+    if (windowed)
     {
         startup = -1;
         console = start_window_shell(1);
@@ -1439,7 +1456,13 @@ int main(int argc, char **argv)
             pause();
             continue;
         }
-            if (pid == display && display > 0)
+            if (pid == wayland && wayland > 0)
+        {
+            say("aether-wayland zakończony, start ponownie");
+            sleep(1);
+            start_wayland();
+        }
+        else if (pid == display && display > 0)
         {
             say("aether-display zakończony (%d), start ponownie", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
             sleep(1);

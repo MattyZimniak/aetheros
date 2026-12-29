@@ -81,6 +81,23 @@ echo "apps: ok"
 "$B/tests/widget_test" "$T/shots/widget"
 echo "widget: ok"
 
+# Linux programs through aether-wayland (when foot is there): a line typed with AltGr letters
+if command -v foot >/dev/null 2>&1; then
+    rm -f "$T/wl-out"
+    "$B/System/aether-wayland" foot sh -c "read x; printf '%s' \"\$x\" > $T/wl-out" >/dev/null 2>&1 &
+    WLPID=$!
+    sleep 3
+    "$B/tests/wl_keys" "Zaba @@ #
+"
+    sleep 1
+    printf '%s\n' '{"type":"shot"}' >/dev/null
+    kill $WLPID 2>/dev/null; wait $WLPID 2>/dev/null || true
+    if [ "$(cat "$T/wl-out" 2>/dev/null)" != "Zaba żż ł" ]; then
+        echo "wayland: foot dostał \"$(cat "$T/wl-out" 2>/dev/null)\""; exit 1
+    fi
+    echo "wayland: ok"
+fi
+
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"
 if [ -n "$KEEP_SHOTS" ]; then cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; fi
