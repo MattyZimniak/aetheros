@@ -65,7 +65,7 @@ $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
-	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
 	@sh tests/run-shell-tests.sh
 	@BUILD=$(BUILD) sh tests/run-display-tests.sh
 

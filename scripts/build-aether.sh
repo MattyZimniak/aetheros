@@ -120,8 +120,8 @@ mkdir -p "$S/C" "$S/S" "$S/L" "$S/Libs" "$S/Devs/DOSDrivers" "$S/Fonts" "$S/Loca
 cp "$U"/C/* "$S/C/"
 
 # ekran (N2): aether-display, Console; ich biblioteki w LIBS: (SYS:Libs, LD_LIBRARY_PATH z aether-init)
-cp "$U/System/aether-display" "$U/System/Console" "$S/System/"
-for p in "$U/System/aether-display" "$U/System/Console"; do copy_libs "$p" "$S/Libs"; done
+cp "$U"/System/* "$S/System/"
+for p in "$U"/System/*; do copy_libs "$p" "$S/Libs"; done
 cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$S/Fonts/"
 cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
 mkdir -p "$S/Devs/Keymaps"
@@ -154,6 +154,8 @@ Info
 If EXISTS S:User-Startup
     Execute S:User-Startup
 EndIf
+LoadWB
+EndCLI >NIL:
 EOS
 cat > "$S/S/Shell-Startup" <<'EOS'
 ; AetherOS: run by every new Shell

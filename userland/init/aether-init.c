@@ -1267,6 +1267,20 @@ static int start_display(void)
     return -1;
 }
 
+/* the Workbench, started by LoadWB (its parent ends, so it is ours to reap) */
+static int workbench_pid(void)
+{
+    FILE *f = fopen(RUNDIR "/workbench.pid", "r");
+    int pid = 0;
+    if (f)
+    {
+        if (fscanf(f, "%d", &pid) != 1)
+            pid = 0;
+        fclose(f);
+    }
+    return pid > 1 && kill(pid, 0) == 0 ? pid : 0;
+}
+
 /* the Initial CLI: a Console window with the Shell; first the Startup-Sequence, then interactive */
 static pid_t start_window_shell(int startup_sequence)
 {
@@ -1395,8 +1409,19 @@ int main(int argc, char **argv)
         }
         else if (pid == console)
         {
-            sleep(1);                  /* EndCLI: a new Shell, not a dead console (until Workbench, N3) */
+            /* EndCLI: with the Workbench on screen that is all (Shells come from its menu);
+             * without it a new Shell, never a dead screen */
+            console = -1;
+            if (display > 0 && workbench_pid())
+                continue;
+            sleep(1);
             console = display > 0 ? start_window_shell(0) : start_console_shell();
+        }
+        else if (display > 0 && console < 0 && !workbench_pid())
+        {
+            /* the Workbench ended (Quit) and no Shell is open: a Shell window */
+            say("Workbench zakończony, okno Shella");
+            console = start_window_shell(0);
         }
     }
 }

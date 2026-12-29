@@ -2,7 +2,9 @@
  * AetherOS SYS:System/Console — a console window (CON:) with a program in it, normally the Shell.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- *   Console [WINDOW=CON:x/y/w/h/Title] [command [args...]]      (default command: C:Shell)
+ *   Console [WINDOW=CON:x/y/w/h/Title] [WAIT] [command [args...]]      (default command: C:Shell)
+ *
+ * WAIT: when the program ends the window stays until its close gadget (output windows).
  *
  * The program runs on a pseudo-terminal: its output is drawn as text (a VT100 subset: cursor
  * movement, erasing, colours), keys go to it. Ctrl+C interrupts, the arrows send VT100 codes,
@@ -351,6 +353,13 @@ int main(int argc, char **argv)
         argi++;
     }
 
+    int wait_close = 0;
+    if (argi < argc && !strcasecmp(argv[argi], "WAIT"))
+    {
+        wait_close = 1;
+        argi++;
+    }
+
     font = aeth_default_font();
     if (!font || aeth_intuition_open() < 0)
     {
@@ -435,6 +444,24 @@ int main(int argc, char **argv)
             break;
     }
     waitpid(child, &status, 0);
+    if (wait_close)
+    {
+        /* the output stays to be read; the close gadget ends it */
+        feed((const unsigned char *)"\r\n\x1b[7m[Koniec — zamknij okno]\x1b[0m", strlen("\r\n\x1b[7m[Koniec — zamknij okno]\x1b[0m"));
+        cursor_on = 0;
+        render();
+        struct AIntuiMessage *m;
+        while ((m = aeth_wait_imsg()))
+        {
+            if (m->Class == IDCMP_CLOSEWINDOW)
+                break;
+            if (m->Class == IDCMP_NEWSIZE)
+            {
+                layout();
+                render();
+            }
+        }
+    }
     aeth_close_window(win);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 20;
 }

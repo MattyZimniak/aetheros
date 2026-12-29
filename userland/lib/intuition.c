@@ -231,6 +231,13 @@ void aeth_set_window_title(struct AWindow *w, const char *title)
     send_dmsg(&m);
 }
 
+void aeth_set_screen_title(struct AWindow *w, const char *title)
+{
+    struct dmsg m = { .type = DM_SET_TITLE, .win = w->id, .b = 1 };
+    snprintf(m.text, sizeof(m.text), "%s", title ? title : "");
+    send_dmsg(&m);
+}
+
 void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height)
 {
     struct dmsg m = { .type = DM_REFRESH, .win = w->id, .a = x, .b = y, .c = width, .d = height };

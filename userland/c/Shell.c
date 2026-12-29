@@ -55,6 +55,7 @@ static char  last_fault[160];
 static int   if_skip[32];      /* nested If: 1 = this level skips */
 static int   if_depth;
 static int   quit_req = -1;
+static int   endcli;                   /* EndCLI: the Shell ends, even from inside a script */
 static volatile sig_atomic_t break_req;
 
 /* ---------------------------------------------------------------- variables */
@@ -731,6 +732,7 @@ static int run_builtin(struct cmdline *c, int *handled)
     if (!strcasecmp(cmd, "EndCLI") || !strcasecmp(cmd, "EndShell"))
     {
         quit_req = 0;
+        endcli = 1;
         return 0;
     }
     if (!strcasecmp(cmd, "Why"))
@@ -1204,6 +1206,8 @@ int main(int argc, char **argv)
     if (argc >= 3 && !strcasecmp(argv[1], "FROM"))
     {
         run_script(argv[2], argc - 2, argv + 2);
+        if (endcli)
+            return 0;              /* the Startup-Sequence ended with EndCLI: the window goes */
         quit_req = -1;
     }
     else if (argc >= 2)

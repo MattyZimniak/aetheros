@@ -32,6 +32,11 @@ echo "menu: ok"
 "$B/tests/gadget_test" "$T/shots/gad"
 echo "gadget: ok"
 
+mkdir -p "$T/sys/System"
+cp "$B/System/Console" "$T/sys/System/"
+"$B/tests/wb_test" "$B/System/Workbench" "$T/shots/wb"
+echo "workbench: ok"
+
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"
 if [ -n "$KEEP_SHOTS" ]; then cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; fi

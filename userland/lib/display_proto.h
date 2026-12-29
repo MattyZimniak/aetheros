@@ -16,7 +16,7 @@ enum
     DM_OPEN_WINDOW = 1,     /* a,b = x,y  c,d = inner w,h  e = flags  f = idcmp  text = title */
     DM_CLOSE_WINDOW,        /* win */
     DM_REFRESH,             /* win, a,b,c,d = rectangle inside */
-    DM_SET_TITLE,           /* win, text */
+    DM_SET_TITLE,           /* win, text; b = 1: the screen title while the window is active */
     DM_SCREEN_INFO,         /* -> DM_SCREEN */
     DM_SCREENSHOT,          /* text = Linux path of a PPM file (test builds) */
     DM_INJECT_KEY,          /* a = Linux key code, b = 1 down / 0 up (test builds) */

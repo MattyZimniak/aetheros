@@ -54,6 +54,7 @@ struct win
     int       zx, zy, ziw, zih;     /* the other size for the zoom gadget */
     int       zoomed;
     struct menustrip *menu;         /* shown in the screen bar while the menu button is held */
+    char      stitle[128];          /* the screen title while this window is active */
 };
 
 static struct output out;
@@ -228,7 +229,11 @@ static void draw_screen_bar(void)
     rp->apen = PEN_TEXT;
     rp->jam2 = 0;
     aeth_move(rp, 6, (bar_h - font->height) / 2 + font->baseline);
-    aeth_text(rp, SCREEN_TITLE, -1);
+    /* the active window's screen title; a window without one keeps the last one shown */
+    static char last[128] = SCREEN_TITLE;
+    if (active && active->stitle[0])
+        snprintf(last, sizeof(last), "%s", active->stitle);
+    aeth_text(rp, last, -1);
     /* screen depth gadget */
     int gw = bar_h + 4;
     aeth_bevel(rp, out.width - gw, 0, gw, bar_h, 0);
@@ -400,6 +405,7 @@ static void set_active(struct win *w)
         damage_win(active);
     }
     active = w;
+    damage(0, 0, out.width, bar_h);       /* the screen title follows the active window */
     if (w)
     {
         event(w, IDCMP_ACTIVEWINDOW, 0, 0, 0, 0, NULL);
@@ -586,7 +592,7 @@ static void client_msg(int ci)
             nw->idcmp = m.f | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE;
             snprintf(nw->title, sizeof(nw->title), "%s", m.text);
             int iw = m.c, ih = m.d;
-            if (iw > out.width - 24) iw = out.width - 24;
+            if (iw > out.width - b_left(nw) - b_right(nw)) iw = out.width - b_left(nw) - b_right(nw);
             if (ih > out.height - bar_h - b_top(nw) - b_bottom(nw)) ih = out.height - bar_h - b_top(nw) - b_bottom(nw);
             if (new_buffer(nw, iw, ih) == 0)
             {
@@ -641,8 +647,18 @@ static void client_msg(int ci)
     case DM_SET_TITLE:
         if (w)
         {
-            snprintf(w->title, sizeof(w->title), "%s", m.text);
-            damage(w->x, w->y, outer_w(w), b_top(w));
+            if (m.b == 1)
+            {
+                /* the screen title of this window */
+                snprintf(w->stitle, sizeof(w->stitle), "%s", m.text);
+                if (w == active)
+                    damage(0, 0, out.width, bar_h);
+            }
+            else
+            {
+                snprintf(w->title, sizeof(w->title), "%s", m.text);
+                damage(w->x, w->y, outer_w(w), b_top(w));
+            }
         }
         break;
     case DM_SCREENSHOT:

@@ -131,6 +131,7 @@ void aeth_screen_size(int *w, int *h);
 struct AWindow *aeth_open_window(int x, int y, int w, int h, const char *title, uint32_t flags, uint32_t idcmp);
 void aeth_close_window(struct AWindow *w);
 void aeth_set_window_title(struct AWindow *w, const char *title);
+void aeth_set_screen_title(struct AWindow *w, const char *title);   /* shown while w is active */
 void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height);   /* show what changed */
 
 /* Messages: NULL when none waits; the message stays valid until the next call */

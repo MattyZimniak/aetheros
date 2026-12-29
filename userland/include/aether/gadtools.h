@@ -94,4 +94,11 @@ void ag_draw(struct AGadList *gl, struct AGadget *g);                    /* one,
 /* 1 when the message changed a gadget (ev filled); messages for gadgets are eaten */
 int  ag_handle(struct AGadList *gl, const struct AIntuiMessage *m, struct AGadEvent *ev);
 
+/* Requesters (modal, as intuition's EasyRequest): buttons "Tak|Nie"; returns 1 for the first,
+ * 2.. for the next ones and 0 for the last (rightmost) one, as on the Amiga; -1 without a display.
+ * Messages for the program's other windows that come meanwhile are dropped (they get redrawn). */
+int ag_easy_request(const char *title, const char *text, const char *buttons);
+/* a line of text: 1 = OK (buf holds it), 0 = cancelled */
+int ag_string_request(const char *title, const char *text, char *buf, size_t size, int secret);
+
 #endif
