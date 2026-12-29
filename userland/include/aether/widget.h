@@ -82,6 +82,7 @@ struct AWidget
     int       nkids;
     int       x, y, w, h;
     int       hstretch, vstretch;   /* takes free room across / down (0 = keeps its minimum) */
+    int       minw, minh;       /* at least this big (aw_min_size) */
     int       disabled;
     int       focusable;
     int       id;
@@ -105,6 +106,7 @@ AWidget *aw_group_title(AWidget *group, const char *title);
 AWidget *aw_labeled(const char *label, AWidget *w);  /* a label in the group's label column */
 AWidget *aw_space(void);                             /* takes free room */
 AWidget *aw_stretch(AWidget *w, int across, int down);   /* change what it takes */
+AWidget *aw_min_size(AWidget *w, int width, int height);  /* at least this big (0 = its own) */
 
 /* widgets */
 AWidget *aw_button(const char *text, int id);
@@ -144,6 +146,9 @@ void      aw_window_redraw(AWWindow *w);
 int       aw_window_handle(AWWindow *w, const struct AIntuiMessage *m, AWEvent *ev);
 /* wait for the next event of this window; 0 when the display is gone */
 int       aw_window_wait(AWWindow *w, AWEvent *ev);
+/* the same, at most ms milliseconds: -1 when the time ran out */
+int       aw_window_wait_timeout(AWWindow *w, AWEvent *ev, int ms);
+void      aw_set_secret(AWidget *w, int on);           /* a text field shows bullets (passwords) */
 
 /* for classes outside libaether */
 AWidget *aw_new(const AWClass *cls);

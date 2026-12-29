@@ -15,58 +15,48 @@ static const char *layout_codes[][2] = {
 };
 #define NLAYOUTS ((int)(sizeof(layout_names) / sizeof(layout_names[0])))
 
-enum { G_LAYOUT = 1, G_DELAY, G_RATE, G_DELAYTXT, G_RATETXT, G_SPEED, G_SPEEDTXT, G_TAP, G_DRAG, G_NATURAL, G_DWT, G_LEFT, G_TEST };
-
-static struct AGadget *g_layout, *g_delay, *g_rate, *g_delaytxt, *g_ratetxt, *g_speed, *g_speedtxt;
-static struct AGadget *g_tap, *g_drag, *g_natural, *g_dwt, *g_left;
+static AWidget *layout, *delay, *delay_ms, *rate, *rate_n, *speed, *speed_n, *tap, *drag, *natural, *dwt, *left;
 static struct aeth_prefs *ptr;          /* pointer.prefs: a second file in the same window */
 
-static void show_values(struct prefsui *ui)
-{
-    char b[32];
-    snprintf(b, sizeof(b), "%ld ms", g_delay->value);
-    ag_set_text(ui->gl, g_delaytxt, b);
-    snprintf(b, sizeof(b), "%ld/s", g_rate->value);
-    ag_set_text(ui->gl, g_ratetxt, b);
-    snprintf(b, sizeof(b), "%+ld", g_speed->value);
-    ag_set_text(ui->gl, g_speedtxt, b);
-}
-
-static void to_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void to_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
     const char *lay = aeth_prefs_get(p, "layout", "pl"), *var = aeth_prefs_get(p, "variant", "");
-    g_layout->value = 0;
+    int sel = 0;
     for (int i = 0; i < NLAYOUTS; i++)
         if (!strcmp(layout_codes[i][0], lay) && !strcmp(layout_codes[i][1], var))
-            g_layout->value = i;
-    g_delay->value = aeth_prefs_int(p, "repeat_delay", 400);
-    g_rate->value = aeth_prefs_int(p, "repeat_rate", 25);
+            sel = i;
+    aw_set(layout, sel);
+    aw_set(delay, aeth_prefs_int(p, "repeat_delay", 400));
+    aw_set(delay_ms, aw_get(delay));
+    aw_set(rate, aeth_prefs_int(p, "repeat_rate", 25));
+    aw_set(rate_n, aw_get(rate));
     if (!ptr)
         ptr = aeth_prefs_load("pointer.prefs");
-    const char *acc = aeth_prefs_get(ptr, "accel", "0.0");
-    g_speed->value = (long)(atof(acc) * 100.0 + (atof(acc) < 0 ? -0.5 : 0.5));
-    g_tap->value = aeth_prefs_int(ptr, "tap", 1);
-    g_drag->value = aeth_prefs_int(ptr, "tap_drag", 1);
-    g_natural->value = aeth_prefs_int(ptr, "natural_scroll", 0);
-    g_dwt->value = aeth_prefs_int(ptr, "dwt", 0);
-    g_left->value = aeth_prefs_int(ptr, "left_handed", 0);
-    show_values(ui);
+    double acc = atof(aeth_prefs_get(ptr, "accel", "0.0"));
+    aw_set(speed, (long)(acc * 100.0 + (acc < 0 ? -0.5 : 0.5)));
+    aw_set(speed_n, aw_get(speed));
+    aw_set(tap, aeth_prefs_int(ptr, "tap", 1));
+    aw_set(drag, aeth_prefs_int(ptr, "tap_drag", 1));
+    aw_set(natural, aeth_prefs_int(ptr, "natural_scroll", 0));
+    aw_set(dwt, aeth_prefs_int(ptr, "dwt", 0));
+    aw_set(left, aeth_prefs_int(ptr, "left_handed", 0));
 }
 
-static void from_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void from_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
-    aeth_prefs_set(p, "layout", layout_codes[g_layout->value][0]);
-    aeth_prefs_set(p, "variant", layout_codes[g_layout->value][1]);
-    aeth_prefs_setint(p, "repeat_delay", g_delay->value);
-    aeth_prefs_setint(p, "repeat_rate", g_rate->value);
+    long l = aw_get(layout);
+    aeth_prefs_set(p, "layout", layout_codes[l][0]);
+    aeth_prefs_set(p, "variant", layout_codes[l][1]);
+    aeth_prefs_setint(p, "repeat_delay", aw_get(delay));
+    aeth_prefs_setint(p, "repeat_rate", aw_get(rate));
     char b[16];
-    snprintf(b, sizeof(b), "%.2f", g_speed->value / 100.0);
+    snprintf(b, sizeof(b), "%.2f", aw_get(speed) / 100.0);
     aeth_prefs_set(ptr, "accel", b);
-    aeth_prefs_setint(ptr, "tap", g_tap->value);
-    aeth_prefs_setint(ptr, "tap_drag", g_drag->value);
-    aeth_prefs_setint(ptr, "natural_scroll", g_natural->value);
-    aeth_prefs_setint(ptr, "dwt", g_dwt->value);
-    aeth_prefs_setint(ptr, "left_handed", g_left->value);
+    aeth_prefs_setint(ptr, "tap", aw_get(tap));
+    aeth_prefs_setint(ptr, "tap_drag", aw_get(drag));
+    aeth_prefs_setint(ptr, "natural_scroll", aw_get(natural));
+    aeth_prefs_setint(ptr, "dwt", aw_get(dwt));
+    aeth_prefs_setint(ptr, "left_handed", aw_get(left));
 }
 
 static int save(struct prefsui *ui, struct aeth_prefs *p, int archive)
@@ -94,46 +84,41 @@ static void defaults(struct aeth_prefs *p)
     aeth_prefs_setint(ptr, "left_handed", 0);
 }
 
-static void gadget(struct prefsui *ui, struct AGadEvent *ev)
+/* a slider with its number beside it, each following the other */
+static AWidget *slider_pair(long min, long max, AWidget **s, AWidget **n)
 {
-    if (ev->id == G_DELAY || ev->id == G_RATE || ev->id == G_SPEED)
-        show_values(ui);
+    *s = aw_slider(min, max, min);
+    *n = aw_integer(min, max, min);
+    aw_link(*s, *n);
+    aw_link(*n, *s);
+    return aw_hgroup(0, *s, *n, NULL);
 }
 
 int main(void)
 {
     struct prefsui ui = { 0 };
     ui.name = "keyboard.prefs";
-    ui.to_gadgets = to_gadgets;
-    ui.from_gadgets = from_gadgets;
+    ui.to_widgets = to_widgets;
+    ui.from_widgets = from_widgets;
     ui.save = save;
     ui.defaults = defaults;
-    ui.gadget = gadget;
-    if (prefs_open(&ui, "Input", 560, 420) < 0)
+    layout = aw_chooser(layout_names, NLAYOUTS, 0);
+    AWidget *keyboard = aw_group_title(aw_vgroup(0,
+        aw_labeled("Układ", layout),
+        aw_labeled("Opóźnienie (ms)", slider_pair(150, 1000, &delay, &delay_ms)),
+        aw_labeled("Powtarzanie (/s)", slider_pair(5, 50, &rate, &rate_n)),
+        aw_labeled("Wypróbuj", aw_string("", 80)),
+        NULL), "Klawiatura");
+    tap = aw_checkbox("Stuknięcie = kliknięcie", 1);
+    drag = aw_checkbox("Przeciąganie stuknięciem", 1);
+    natural = aw_checkbox("Naturalne przewijanie", 0);
+    dwt = aw_checkbox("Wyłącz przy pisaniu", 0);
+    left = aw_checkbox("Dla leworęcznych", 0);
+    AWidget *pointer = aw_group_title(aw_vgroup(0,
+        aw_labeled("Prędkość", slider_pair(-100, 100, &speed, &speed_n)),
+        aw_hgroup(0, aw_vgroup(0, tap, drag, left, NULL), aw_vgroup(0, natural, dwt, NULL), NULL),
+        NULL), "Mysz i touchpad");
+    if (prefs_open(&ui, "Input", aw_vgroup(0, keyboard, pointer, NULL)) < 0)
         return 20;
-    struct AGadList *gl = ui.gl;
-    int h = ui.h, x = 170, y = 26, gap = h + 8;
-
-    prefs_group(&ui, 8, 12, 544, 4 * gap + 14, "Klawiatura");
-    g_layout = ag_add(gl, CYCLE_KIND, x, y, 260, 0, "Układ", G_LAYOUT);
-    ag_set_labels(g_layout, layout_names, NLAYOUTS);
-    g_delay = ag_add(gl, SLIDER_KIND, x, y + gap, 260, 0, "Opóźnienie", G_DELAY);
-    ag_set_range(g_delay, 150, 1000);
-    g_delaytxt = ag_add(gl, TEXT_KIND, x + 270, y + gap, 90, 0, "", G_DELAYTXT);
-    g_rate = ag_add(gl, SLIDER_KIND, x, y + 2 * gap, 260, 0, "Powtarzanie", G_RATE);
-    ag_set_range(g_rate, 5, 50);
-    g_ratetxt = ag_add(gl, TEXT_KIND, x + 270, y + 2 * gap, 90, 0, "", G_RATETXT);
-    ag_add(gl, STRING_KIND, x, y + 3 * gap, 360, 0, "Wypróbuj", G_TEST);
-
-    int y2 = y + 4 * gap + 30;
-    prefs_group(&ui, 8, y2 - 14, 544, 4 * gap + 10, "Mysz i touchpad");
-    g_speed = ag_add(gl, SLIDER_KIND, x, y2, 260, 0, "Prędkość", G_SPEED);
-    ag_set_range(g_speed, -100, 100);
-    g_speedtxt = ag_add(gl, TEXT_KIND, x + 270, y2, 90, 0, "", G_SPEEDTXT);
-    g_tap = ag_add(gl, CHECKBOX_KIND, x, y2 + gap, 0, 0, "Stuknięcie = kliknięcie", G_TAP);
-    g_drag = ag_add(gl, CHECKBOX_KIND, x, y2 + 2 * gap, 0, 0, "Przeciąganie stuknięciem", G_DRAG);
-    g_natural = ag_add(gl, CHECKBOX_KIND, x + 210, y2 + gap, 0, 0, "Naturalne przewijanie", G_NATURAL);
-    g_dwt = ag_add(gl, CHECKBOX_KIND, x + 210, y2 + 2 * gap, 0, 0, "Wyłącz przy pisaniu", G_DWT);
-    g_left = ag_add(gl, CHECKBOX_KIND, x, y2 + 3 * gap, 0, 0, "Dla leworęcznych", G_LEFT);
     return prefs_run(&ui);
 }

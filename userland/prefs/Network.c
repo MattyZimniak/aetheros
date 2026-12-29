@@ -23,7 +23,7 @@ static int nsaved;
 static char *list_labels[MAXNET];
 static char list_ssid[MAXNET][100];
 static int nlist;
-static struct AGadget *g_list, *g_ssid, *g_pass, *g_sec, *g_show, *g_status, *g_ip, *g_forget, *g_saved;
+static AWidget *g_list, *g_ssid, *g_pass, *g_sec, *g_show, *g_status, *g_ip, *g_forget, *g_saved;
 static char *saved_labels[MAXNET];
 
 static const char *sec_names[] = { "WPA/WPA2 (hasło)", "WPA3 (SAE)", "Otwarta" };
@@ -183,39 +183,40 @@ static void read_list(struct prefsui *ui)
             ip[strcspn(ip, "\r\n")] = 0;
         fclose(f);
     }
-    ag_set_labels(g_list, (const char **)list_labels, nlist);
-    ag_set_text(ui->gl, g_status, status);
-    ag_set_text(ui->gl, g_ip, ip[0] ? ip : "—");
-    ag_draw(ui->gl, g_list);
+    long keep = aw_get(g_list);
+    aw_set_items(g_list, (const char **)list_labels, nlist);
+    if (keep >= 0 && keep < nlist)
+        aw_set(g_list, keep);
+    aw_set_text(g_status, status);
+    aw_set_text(g_ip, ip[0] ? ip : "—");
 }
 
 static void show_saved(struct prefsui *ui)
 {
     for (int i = 0; i < nsaved; i++)
         saved_labels[i] = saved[i].ssid;
-    ag_set_labels(g_saved, (const char **)saved_labels, nsaved);
-    ag_draw(ui->gl, g_saved);
+    aw_set_items(g_saved, (const char **)saved_labels, nsaved);
 }
 
 /* ------------------------------------------------------------------ the window */
 
-static void to_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void to_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
     load_saved();
     show_saved(ui);
     read_list(ui);
 }
 
-static void from_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void from_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
 }
 
 static int store(struct prefsui *ui, struct aeth_prefs *p, int archive)
 {
-    const char *ssid = ag_text(g_ssid), *pass = ag_text(g_pass);
+    const char *ssid = aw_get_text(g_ssid), *pass = aw_get_text(g_pass);
     if (ssid[0])
     {
-        int sec = (int)g_sec->value;
+        int sec = (int)aw_get(g_sec);
         size_t pl = strlen(pass);
         if (sec != 2 && (pl < 8 || pl > 63))
         {
@@ -244,44 +245,41 @@ static int store(struct prefsui *ui, struct aeth_prefs *p, int archive)
     }
     int rc = save_saved(archive);
     /* the password does not stay in this program's memory */
-    ag_set_text(ui->gl, g_pass, "");
+    aw_set_text(g_pass, "");
     memset(saved, 0, sizeof(saved));
     return rc;
 }
 
-static void gadget(struct prefsui *ui, struct AGadEvent *ev)
+static void changed(struct prefsui *ui, AWEvent *ev)
 {
     if (ev->id == G_LIST && ev->value >= 0 && ev->value < nlist)
     {
-        ag_set_text(ui->gl, g_ssid, list_ssid[ev->value]);
-        ag_activate(ui->gl, g_pass);
+        aw_set_text(g_ssid, list_ssid[ev->value]);
+        aw_focus(g_pass);
     }
     else if (ev->id == G_SAVED && ev->value >= 0 && ev->value < nsaved)
     {
-        ag_set_text(ui->gl, g_ssid, saved[ev->value].ssid);
-        g_sec->value = saved[ev->value].sec;
-        ag_draw(ui->gl, g_sec);
+        aw_set_text(g_ssid, saved[ev->value].ssid);
+        aw_set(g_sec, saved[ev->value].sec);
     }
     else if (ev->id == G_SHOW)
+        aw_set_secret(g_pass, !aw_get(g_show));
+    else if (ev->id == G_FORGET && aw_get(g_saved) >= 0 && aw_get(g_saved) < nsaved)
     {
-        g_pass->secret = !g_show->value;
-        ag_draw(ui->gl, g_pass);
-    }
-    else if (ev->id == G_FORGET && g_saved->value >= 0 && g_saved->value < nsaved)
-    {
+        int k = (int)aw_get(g_saved);
         char msg[200];
-        snprintf(msg, sizeof(msg), "Zapomnieć sieć „%s” i jej hasło?", saved[g_saved->value].ssid);
+        snprintf(msg, sizeof(msg), "Zapomnieć sieć „%s” i jej hasło?", saved[k].ssid);
         if (ag_easy_request("Network", msg, "Zapomnij|Anuluj") == 1)
         {
-            int k = (int)g_saved->value;
             memmove(&saved[k], &saved[k + 1], (size_t)(nsaved - k - 1) * sizeof(saved[0]));
             nsaved--;
-            g_saved->value = 0;
             /* forgetting is kept at once, on the disk too */
             save_saved(1);
             load_saved();
             show_saved(ui);
+            aw_set(g_saved, -1);
         }
+        aw_window_redraw(ui->win);
     }
 }
 
@@ -294,44 +292,33 @@ int main(void)
 {
     struct prefsui ui = { 0 };
     ui.name = "network.prefs";
-    ui.to_gadgets = to_gadgets;
-    ui.from_gadgets = from_gadgets;
+    ui.to_widgets = to_widgets;
+    ui.from_widgets = from_widgets;
     ui.save = store;
-    ui.gadget = gadget;
+    ui.changed = changed;
     ui.idle = idle;
-    if (prefs_open(&ui, "Network", 600, 460) < 0)
+    g_status = aw_min_size(aw_text(""), 260, 0);
+    g_ip = aw_text("—");
+    g_list = aw_id(aw_list(NULL, 0, 6), G_LIST);
+    g_ssid = aw_id(aw_string("", 32), G_SSID);
+    g_pass = aw_id(aw_password(63), G_PASS);
+    g_show = aw_id(aw_checkbox("Pokaż", 0), G_SHOW);
+    g_sec = aw_id(aw_chooser(sec_names, 3, 0), G_SEC);
+    g_saved = aw_id(aw_list(NULL, 0, 3), G_SAVED);
+    g_forget = aw_button("Zapomnij", G_FORGET);
+    AWidget *content = aw_vgroup(0,
+        aw_hgroup(0, aw_labeled("Stan", g_status), aw_labeled("IP", aw_stretch(g_ip, 0, 0)), NULL),
+        aw_group_title(aw_vgroup(0, aw_min_size(g_list, 460, 0), NULL), "Sieci w pobliżu"),
+        aw_group_title(aw_vgroup(0,
+            aw_labeled("Sieć", g_ssid),
+            aw_labeled("Hasło", aw_hgroup(0, g_pass, g_show, NULL)),
+            aw_labeled("Ochrona", g_sec),
+            NULL), "Połączenie"),
+        aw_labeled("Zapisane", aw_hgroup(0, g_saved, aw_vgroup(0, g_forget, aw_space(), NULL), NULL)),
+        NULL);
+    /* wide enough for long network names */
+    aw_stretch(content, 1, 1);
+    if (prefs_open(&ui, "Network", content) < 0)
         return 20;
-    struct AGadList *gl = ui.gl;
-    int h = ui.h, rowh = gl->font->height + 2;
-
-    g_status = ag_add(gl, TEXT_KIND, 110, 10, 300, 0, "Stan", G_STATUS);
-    g_ip = ag_add(gl, TEXT_KIND, 470, 10, 120, 0, "IP", G_IP);
-
-    prefs_group(&ui, 8, h + 26, 584, 6 * rowh + 24, "Sieci w pobliżu");
-    g_list = ag_add(gl, LISTVIEW_KIND, 16, h + 38, 568, 6 * rowh + 4, "", G_LIST);
-
-    int y = h + 38 + 6 * rowh + 26;
-    prefs_group(&ui, 8, y, 584, 3 * (h + 8) + 14, "Połączenie");
-    g_ssid = ag_add(gl, STRING_KIND, 110, y + 12, 260, 0, "Sieć", G_SSID);
-    g_ssid->maxchars = 32 * 4;
-    g_pass = ag_add(gl, STRING_KIND, 110, y + 12 + h + 8, 260, 0, "Hasło", G_PASS);
-    g_pass->secret = 1;
-    g_pass->maxchars = 63;
-    g_show = ag_add(gl, CHECKBOX_KIND, 380, y + 12 + h + 8, 0, 0, "Pokaż", G_SHOW);
-    g_sec = ag_add(gl, CYCLE_KIND, 110, y + 12 + 2 * (h + 8), 260, 0, "Ochrona", G_SEC);
-    ag_set_labels(g_sec, sec_names, 3);
-
-    int y2 = y + 3 * (h + 8) + 34;
-    int lh = ui.win->Height - h - 24 - y2;
-    if (lh < rowh * 2 + 4)
-        lh = rowh * 2 + 4;
-    g_saved = ag_add(gl, LISTVIEW_KIND, 110, y2, 260, lh, "", G_SAVED);
-    g_forget = ag_add(gl, BUTTON_KIND, 380, y2, 120, 0, "Zapomnij", G_FORGET);
-    struct ARastPort *rp = &ui.win->rp;
-    rp->font = gl->font;
-    rp->apen = PEN_TEXT;
-    rp->jam2 = 0;
-    aeth_move(rp, 16, y2 + 3 + gl->font->baseline);
-    aeth_text(rp, "Zapisane", -1);
     return prefs_run(&ui);
 }

@@ -13,6 +13,7 @@
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -29,6 +30,47 @@ static void shot(const char *prefix, const char *name)
     snprintf(m.text, sizeof(m.text), "%s-%s.ppm", prefix, name);
     send(m);
     usleep(200000);
+}
+
+/* a widget's middle on the screen, from AETHER_LAYOUT_DUMP/TITLE.layout: by its label or text
+ * (or class, with "class:NAME"); the n-th match */
+static int find(const char *title, const char *what, int nth, int *x, int *y)
+{
+    char path[600], line[600];
+    snprintf(path, sizeof(path), "%s/%s.layout", getenv("AETHER_LAYOUT_DUMP"), title);
+    FILE *f = fopen(path, "r");
+    int found = 0;
+    while (f && fgets(line, sizeof(line), f))
+    {
+        char *col[8];
+        int c = 0;
+        col[c++] = line;
+        for (char *q = line; *q && c < 8; q++)
+            if (*q == '\t') { *q = 0; col[c++] = q + 1; }
+        if (c < 8)
+            continue;
+        int match = !strncmp(what, "class:", 6) ? !strcmp(col[0], what + 6) : (!strcmp(col[1], what) || !strcmp(col[2], what));
+        if (match && nth-- == 0)
+        {
+            *x = atoi(col[4]) + atoi(col[6]) / 2;
+            *y = atoi(col[5]) + atoi(col[7]) / 2;
+            found = 1;
+            break;
+        }
+    }
+    if (f) fclose(f);
+    return found;
+}
+
+static void click_on(const char *title, const char *what, int nth)
+{
+    int x, y;
+    if (!find(title, what, nth, &x, &y))
+    {
+        printf("   brak „%s” w oknie %s\n", what, title);
+        return;
+    }
+    click(x, y);
 }
 
 static int fails;
@@ -101,7 +143,6 @@ int main(int argc, char **argv)
     int sw, sh;
     aeth_screen_size(&sw, &sh);
     struct AFont *f = aeth_screen_font();
-    int top = f->height + 6, std = f->height + 6;
     /* a window at the bottom to receive keys */
     struct AWindow *kw = aeth_open_window(300, 540, 300, 30, "Klawisze", WFLG_DRAGBAR, IDCMP_VANILLAKEY | IDCMP_MOUSEBUTTONS);
     char t[8];
@@ -110,12 +151,10 @@ int main(int argc, char **argv)
 
     /* Input: 560x420 in the middle; the layout cycle at 170,26 inside */
     pid_t p = run(argv[1], "Input");
-    int ox = (sw - 560) / 2 + 4, oy = (sh - 420) / 2 + top;
     shot(argv[2], "1-input");
-    click(ox + 170 + 30, oy + 26 + std / 2);
-    click(ox + 170 + 30, oy + 26 + std / 2);
-    /* "Użyj": the middle button at the bottom */
-    click(ox + 280, oy + 420 - std - 8 + std / 2);
+    click_on("Input", "Układ", 0);
+    click_on("Input", "Układ", 0);
+    click_on("Input", "Użyj", 0);
     expect("Input: Użyj zamyka okno", ended(p));
     expect("ENV:Sys/keyboard.prefs: layout=us", file_has("ENV:Sys/keyboard.prefs", "layout=us"));
     usleep(300000);
@@ -125,8 +164,8 @@ int main(int argc, char **argv)
     /* back to Polish, saved */
     p = run(argv[1], "Input");
     for (int i = 0; i < 10; i++)          /* us -> ... -> pl: 12 layouts, 10 more steps */
-        click(ox + 170 + 30, oy + 26 + std / 2);
-    click(ox + 10 + 50, oy + 420 - std - 8 + std / 2);
+        click_on("Input", "Układ", 0);
+    click_on("Input", "Zapisz", 0);
     expect("Input: Zapisz", ended(p));
     expect("ENVARC:Sys/keyboard.prefs: layout=pl", file_has("ENVARC:Sys/keyboard.prefs", "layout=pl"));
     usleep(300000);
@@ -144,10 +183,7 @@ int main(int argc, char **argv)
         char nm[64];
         snprintf(nm, sizeof(nm), "%d-%s", k + 2, others[k]);
         shot(argv[2], nm);
-        /* Anuluj: the right button; the window size from the program's own numbers */
-        int w = k == 0 ? 560 : 600, h = k == 0 ? 400 : 460;
-        int x0 = (sw - w) / 2 + 4, y0 = (sh - h) / 2 + top;
-        click(x0 + w - 60, y0 + h - std - 8 + std / 2);
+        click_on(others[k], "Anuluj", 0);
         char what[80];
         snprintf(what, sizeof(what), "%s: Anuluj", others[k]);
         expect(what, ended(p));
@@ -163,10 +199,23 @@ int main(int argc, char **argv)
             fclose(wf);
         }
         p = run(argv[1], "Network");
-        int w = 600, h = 460, x0 = (sw - w) / 2 + 4, y0 = (sh - h) / 2 + top;
-        int rowh = f->height + 2;
-        /* the first network in the list */
-        click(x0 + 60, y0 + std + 38 + 2 + rowh / 2);
+        int lx, ly, rowh = f->height + 2;
+        /* the first network in the list: the list's top row */
+        if (find("Network", "class:list", 0, &lx, &ly))
+        {
+            char path[600], line[600];
+            snprintf(path, sizeof(path), "%s/Network.layout", getenv("AETHER_LAYOUT_DUMP"));
+            FILE *lf = fopen(path, "r");
+            while (lf && fgets(line, sizeof(line), lf))
+                if (!strncmp(line, "list\t", 5))
+                {
+                    char *col[8]; int c = 0; col[c++] = line;
+                    for (char *q = line; *q && c < 8; q++) if (*q == '\t') { *q = 0; col[c++] = q + 1; }
+                    click(atoi(col[4]) + 40, atoi(col[5]) + 2 + rowh / 2);
+                    break;
+                }
+            if (lf) fclose(lf);
+        }
         /* the password field is active now: type a test password, then Zapisz */
         const char *pw = "testowe-haslo-1";
         for (const char *c = pw; *c; c++)
@@ -179,7 +228,7 @@ int main(int argc, char **argv)
             send(m);
         }
         shot(argv[2], "4-network-haslo");
-        click(x0 + 60, y0 + h - std - 8 + std / 2);
+        click_on("Network", "Zapisz", 0);
         expect("Network: Zapisz", ended(p));
         char wp[AETHER_PATH_MAX];
         struct stat st;

@@ -21,6 +21,8 @@
 struct AWWindow
 {
     struct AWindow *win;
+    int      wx, wy;            /* where it was opened (for the layout dump) */
+    char     title[128];
     AWidget *root;
     AWidget *focus;             /* the text field with the cursor */
     AWidget *grab;              /* the widget the button went down on */
@@ -77,6 +79,8 @@ static void measure(AWidget *w, int *mw, int *mh)
     *mw = *mh = 0;
     if (f)
         f(w, mw, mh);
+    if (*mw < w->minw) *mw = w->minw;
+    if (*mh < w->minh) *mh = w->minh;
 }
 
 static void arrange(AWidget *w)
@@ -195,6 +199,13 @@ AWidget *aw_stretch(AWidget *w, int across, int down)
 {
     w->hstretch = across;
     w->vstretch = down;
+    return w;
+}
+
+AWidget *aw_min_size(AWidget *w, int width, int height)
+{
+    w->minw = width;
+    w->minh = height;
     return w;
 }
 
@@ -1369,6 +1380,32 @@ static void focusables(AWidget *w, AWidget **out, int *n, int max)
         focusables(w->kids[i], out, n, max);
 }
 
+/* tests: AETHER_LAYOUT_DUMP=dir writes dir/TITLE.layout: one widget a line, with its place on the
+ * screen, so a test finds "Zapisz" by name */
+static void dump_one(FILE *f, AWWindow *win, AWidget *w)
+{
+    const char *text = aw_get_text(w);
+    int ox = win->wx + 4, oy = win->wy + aw_font()->height + 6;
+    fprintf(f, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", w->cls->name, w->label ? w->label : "", text, w->id,
+            ox + w->x, oy + w->y, w->w, w->h);
+    for (int i = 0; i < w->nkids; i++)
+        dump_one(f, win, w->kids[i]);
+}
+
+static void dump_layout(AWWindow *win)
+{
+    const char *dir = getenv("AETHER_LAYOUT_DUMP");
+    if (!dir)
+        return;
+    char path[600];
+    snprintf(path, sizeof(path), "%s/%s.layout", dir, win->title);
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return;
+    dump_one(f, win, win->root);
+    fclose(f);
+}
+
 static void layout_window(AWWindow *win)
 {
     AWidget *r = win->root;
@@ -1377,6 +1414,7 @@ static void layout_window(AWWindow *win)
     r->w = win->win->Width - 2 * PAD;
     r->h = win->win->Height - 2 * PAD;
     arrange(r);
+    dump_layout(win);
 }
 
 void aw_window_redraw(AWWindow *win)
@@ -1394,6 +1432,9 @@ AWWindow *aw_window_open_at(const char *title, AWidget *root, int flags, int x, 
 {
     AWWindow *win = calloc(1, sizeof(*win));
     win->root = root;
+    win->wx = x;
+    win->wy = y;
+    snprintf(win->title, sizeof(win->title), "%s", title ? title : "");
     set_window(root, win);
     int mw, mh;
     measure(root, &mw, &mh);
@@ -1593,5 +1634,36 @@ int aw_window_wait(AWWindow *win, AWEvent *ev)
             return 0;
         if (aw_window_handle(win, m, ev))
             return 1;
+    }
+}
+
+int aw_window_wait_timeout(AWWindow *win, AWEvent *ev, int ms)
+{
+    for (;;)
+    {
+        if (pop(win, ev))
+            return 1;
+        struct AIntuiMessage *m = aeth_get_imsg();
+        if (m)
+        {
+            if (aw_window_handle(win, m, ev))
+                return 1;
+            continue;
+        }
+        struct pollfd pf = { aeth_intuition_fd(), POLLIN, 0 };
+        int r = poll(&pf, 1, ms);
+        if (r == 0)
+            return -1;
+        if (r < 0 || (pf.revents & (POLLHUP | POLLERR)))
+            return 0;
+    }
+}
+
+void aw_set_secret(AWidget *w, int on)
+{
+    if (w->cls == &string_class)
+    {
+        ((String *)w)->secret = on;
+        aw_redraw(w);
     }
 }

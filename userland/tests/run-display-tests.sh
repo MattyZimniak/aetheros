@@ -39,7 +39,8 @@ echo "do przeciągnięcia" > "$AETHER_RUN/ram/plik.txt"
 "$B/tests/wb_test" "$B/System/Workbench" "$T/shots/wb"
 echo "workbench: ok"
 
-mkdir -p "$T/sys/Prefs/Env-Archive/Sys"
+mkdir -p "$T/sys/Prefs/Env-Archive/Sys" "$T/layout"
+export AETHER_LAYOUT_DUMP="$T/layout"
 printf '%s\n' "$T/sys/Prefs/Env-Archive" > "$AETHER_RUN/assign/ENVARC"
 "$B/tests/prefs_test" "$B/Prefs" "$T/shots/prefs" || { [ -n "$KEEP_SHOTS" ] && cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; exit 1; }
 echo "prefs: ok"

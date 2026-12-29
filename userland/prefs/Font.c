@@ -2,6 +2,8 @@
  * AetherOS SYS:Prefs/Font — the system font (Shell, text: fixed width) and the screen font (titles,
  * menus, gadgets): ENV:Sys/font.prefs. Fonts are the files in FONTS: (TrueType, OpenType, PSF).
  * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The sample under each list is a widget class of its own: a subclass outside libaether.
  */
 #include "prefsui.h"
 #include <aether/dos.h>
@@ -13,10 +15,50 @@
 
 static char *names[MAXF];
 static int nnames;
-static struct AGadget *g_sys, *g_syssize, *g_scr, *g_scrsize;
-static struct prefsui *U;
+static AWidget *sys, *syssize, *scr, *scrsize;
 
-enum { G_SYS = 1, G_SYSSIZE, G_SCR, G_SCRSIZE };
+/* ---- the sample: a line of text in the chosen font */
+
+typedef struct { AWidget base; AWidget *list, *size; } Sample;
+
+static void sample_measure(AWidget *w, int *mw, int *mh) { *mw = 320; *mh = 34; }
+
+static void sample_draw(AWidget *w, struct ARastPort *rp)
+{
+    Sample *s = (Sample *)w;
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1);
+    aeth_bevel(rp, w->x, w->y, w->w, w->h, 1);
+    long i = aw_get(s->list);
+    if (i < 0 || i >= nnames)
+        return;
+    char spec[600];
+    snprintf(spec, sizeof(spec), "FONTS:%s/%ld", names[i], aw_get(s->size));
+    struct AFont *f = aeth_open_font(spec);
+    if (!f)
+        return;
+    struct AFont *save = rp->font;
+    int x0 = rp->cx0, y0 = rp->cy0, x1 = rp->cx1, y1 = rp->cy1;
+    aeth_set_clip(rp, w->x + 2, w->y + 2, w->x + w->w - 2, w->y + w->h - 2);
+    rp->font = f;
+    rp->apen = PEN_TEXT;
+    rp->jam2 = 0;
+    aeth_move(rp, w->x + 6, w->y + (w->h - f->height) / 2 + f->baseline);
+    aeth_text(rp, "Zażółć gęślą jaźń 0123 AetherOS", -1);
+    rp->font = save;
+    rp->cx0 = x0; rp->cy0 = y0; rp->cx1 = x1; rp->cy1 = y1;
+    aeth_close_font(f);
+}
+
+static const AWClass sample_class = { "sample", NULL, sizeof(Sample), sample_measure, NULL, sample_draw,
+                                      NULL, NULL, NULL, NULL, NULL };
+
+static void redraw_sample(AWidget *src, long v, void *user)
+{
+    aw_redraw((AWidget *)user);
+}
+
+/* ---- the fonts */
 
 static int cmp(const void *a, const void *b)
 {
@@ -50,7 +92,6 @@ static void split(const char *spec, char *name, size_t size, long *px)
         *px = atol(slash + 1);
         *slash = 0;
     }
-    /* FONTS:x.ttf -> x.ttf */
     char *colon = strrchr(name, ':');
     if (colon)
         memmove(name, colon + 1, strlen(colon + 1) + 1);
@@ -64,65 +105,27 @@ static int index_of(const char *name)
     return 0;
 }
 
-/* a line of sample text in each font, under its list */
-static void sample(struct AGadget *list, struct AGadget *size, int y)
-{
-    struct ARastPort *rp = &U->win->rp;
-    rp->apen = PEN_BACKGROUND;
-    aeth_rect_fill(rp, 16, y, U->win->Width - 17, y + 30);
-    if (!nnames)
-        return;
-    char spec[600];
-    snprintf(spec, sizeof(spec), "FONTS:%s/%ld", names[list->value], size->value);
-    struct AFont *f = aeth_open_font(spec);
-    if (!f)
-        return;
-    struct AFont *save = rp->font;
-    rp->font = f;
-    rp->apen = PEN_TEXT;
-    rp->jam2 = 0;
-    aeth_set_clip(rp, 16, y, U->win->Width - 17, y + 31);
-    aeth_move(rp, 18, y + 2 + f->baseline);
-    aeth_text(rp, "Zażółć gęślą jaźń 0123 AetherOS", -1);
-    aeth_set_clip(rp, 0, 0, U->win->Width, U->win->Height);
-    rp->font = save;
-    aeth_close_font(f);
-    aeth_refresh_window(U->win, 16, y, U->win->Width - 32, 31);
-}
-
-static int SY1, SY2;
-
-static void samples(void)
-{
-    sample(g_sys, g_syssize, SY1);
-    sample(g_scr, g_scrsize, SY2);
-}
-
-static void to_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void to_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
     char name[300];
     long px = 14;
     split(aeth_prefs_get(p, "system", "DejaVuSansMono.ttf/14"), name, sizeof(name), &px);
-    g_sys->value = index_of(name);
-    ag_set_value(ui->gl, g_syssize, px);
+    aw_set(sys, index_of(name));
+    aw_set(syssize, px);
     px = 13;
     split(aeth_prefs_get(p, "screen", "DejaVuSans.ttf/13"), name, sizeof(name), &px);
-    g_scr->value = index_of(name);
-    ag_set_value(ui->gl, g_scrsize, px);
-    /* the selection in view */
-    g_sys->top = g_sys->value > 2 ? g_sys->value - 2 : 0;
-    g_scr->top = g_scr->value > 2 ? g_scr->value - 2 : 0;
-    samples();
+    aw_set(scr, index_of(name));
+    aw_set(scrsize, px);
 }
 
-static void from_gadgets(struct prefsui *ui, struct aeth_prefs *p)
+static void from_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
     char v[400];
     if (!nnames)
         return;
-    snprintf(v, sizeof(v), "%s/%ld", names[g_sys->value], g_syssize->value);
+    snprintf(v, sizeof(v), "%s/%ld", names[aw_get(sys)], aw_get(syssize));
     aeth_prefs_set(p, "system", v);
-    snprintf(v, sizeof(v), "%s/%ld", names[g_scr->value], g_scrsize->value);
+    snprintf(v, sizeof(v), "%s/%ld", names[aw_get(scr)], aw_get(scrsize));
     aeth_prefs_set(p, "screen", v);
     if (!p->comment)
         p->comment = strdup("; AetherOS: czcionka systemowa (Shell, tekst) i ekranowa (tytuły, menu)");
@@ -134,46 +137,32 @@ static void defaults(struct aeth_prefs *p)
     aeth_prefs_set(p, "screen", "DejaVuSans.ttf/13");
 }
 
-static void gadget(struct prefsui *ui, struct AGadEvent *ev)
+static AWidget *font_group(const char *title, AWidget **list, AWidget **size)
 {
-    samples();
+    *list = aw_list((const char **)names, nnames, 4);
+    *size = aw_integer(6, 48, 13);
+    AWidget *sample = aw_stretch(aw_new(&sample_class), 1, 0);
+    ((Sample *)sample)->list = *list;
+    ((Sample *)sample)->size = *size;
+    aw_connect(*list, redraw_sample, sample);
+    aw_connect(*size, redraw_sample, sample);
+    return aw_group_title(aw_vgroup(0, aw_hgroup(0, *list, aw_labeled("Rozmiar", *size), NULL), sample, NULL), title);
 }
 
 int main(void)
 {
     struct prefsui ui = { 0 };
-    U = &ui;
     ui.name = "font.prefs";
-    ui.to_gadgets = to_gadgets;
-    ui.from_gadgets = from_gadgets;
+    ui.to_widgets = to_widgets;
+    ui.from_widgets = from_widgets;
     ui.defaults = defaults;
-    ui.gadget = gadget;
     list_fonts();
-    if (prefs_open(&ui, "Font", 560, 400) < 0)
+    AWidget *content = aw_vgroup(0,
+        font_group("Czcionka systemowa (Shell, tekst)", &sys, &syssize),
+        font_group("Czcionka ekranu (tytuły, menu, gadżety)", &scr, &scrsize),
+        aw_label("Nowe czcionki zadziałają po ponownym uruchomieniu systemu."),
+        NULL);
+    if (prefs_open(&ui, "Font", content) < 0)
         return 20;
-    struct AGadList *gl = ui.gl;
-    int rowh = gl->font->height + 2, lh = 4 * rowh + 4;
-
-    prefs_group(&ui, 8, 12, 544, lh + 62, "Czcionka systemowa (Shell, tekst)");
-    g_sys = ag_add(gl, LISTVIEW_KIND, 16, 24, 380, lh, "", G_SYS);
-    ag_set_labels(g_sys, (const char **)names, nnames);
-    g_syssize = ag_add(gl, INTEGER_KIND, 470, 24, 60, 0, "Rozmiar", G_SYSSIZE);
-    ag_set_range(g_syssize, 6, 48);
-    SY1 = 24 + lh + 4;
-
-    int y2 = 24 + lh + 70;
-    prefs_group(&ui, 8, y2 - 12, 544, lh + 62, "Czcionka ekranu (tytuły, menu, gadżety)");
-    g_scr = ag_add(gl, LISTVIEW_KIND, 16, y2, 380, lh, "", G_SCR);
-    ag_set_labels(g_scr, (const char **)names, nnames);
-    g_scrsize = ag_add(gl, INTEGER_KIND, 470, y2, 60, 0, "Rozmiar", G_SCRSIZE);
-    ag_set_range(g_scrsize, 6, 48);
-    SY2 = y2 + lh + 4;
-
-    /* fonts change with the next start of the screen */
-    struct ARastPort *rp = &ui.win->rp;
-    rp->font = gl->font;
-    rp->apen = 0x555555;
-    aeth_move(rp, 12, ui.win->Height - ui.h - 16 - gl->font->height + gl->font->baseline);
-    aeth_text(rp, "Nowe czcionki zadziałają po ponownym uruchomieniu systemu.", -1);
     return prefs_run(&ui);
 }
