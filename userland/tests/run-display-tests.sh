@@ -43,6 +43,39 @@ printf '%s\n' "$T/sys/Prefs/Env-Archive" > "$AETHER_RUN/assign/ENVARC"
 "$B/tests/prefs_test" "$B/Prefs" "$T/shots/prefs" || { [ -n "$KEEP_SHOTS" ] && cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; exit 1; }
 echo "prefs: ok"
 
+# pictures and text for MultiView: a PNG, an IFF ILBM (ByteRun1, 4 planes), text
+python3 - "$T" <<'PY'
+import struct, sys, zlib
+t = sys.argv[1]
+w, h = 64, 48
+def png(path):
+    raw = b''.join(b'\0' + b''.join(bytes((x * 4, y * 5, 128)) for x in range(w)) for y in range(h))
+    def chunk(k, d): return struct.pack('>I', len(d)) + k + d + struct.pack('>I', zlib.crc32(k + d) & 0xffffffff)
+    open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+                          + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+def ilbm(path):
+    planes = 4
+    rowbytes = ((w + 15) // 16) * 2
+    body = b''
+    for y in range(h):
+        for p in range(planes):
+            row = bytearray(rowbytes)
+            for x in range(w):
+                if ((x // 8 + y // 8) % 16 >> p) & 1:
+                    row[x // 8] |= 0x80 >> (x % 8)
+            body += bytes((rowbytes - 1,)) + bytes(row)        # ByteRun1: a literal run
+    bmhd = struct.pack('>HHhhBBBBHBBhh', w, h, 0, 0, planes, 0, 1, 0, 0, 10, 11, w, h)
+    cmap = b''.join(bytes((i * 16, 255 - i * 16, (i * 40) & 255)) for i in range(16))
+    def ch(k, d): return k + struct.pack('>I', len(d)) + d + (b'\0' if len(d) & 1 else b'')
+    form = b'ILBM' + ch(b'BMHD', bmhd) + ch(b'CMAP', cmap) + ch(b'BODY', body)
+    open(path, 'wb').write(b'FORM' + struct.pack('>I', len(form)) + form)
+png(t + '/obraz.png')
+ilbm(t + '/obraz.iff')
+open(t + '/tekst.txt', 'w').write('MultiView — tekst\n\tz tabulatorem\nZażółć gęślą jaźń\n' + ''.join('wiersz %d\n' % i for i in range(100)))
+PY
+"$B/tests/apps_test" "$B" "$T" "$T/shots/apps"
+echo "apps: ok"
+
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"
 if [ -n "$KEEP_SHOTS" ]; then cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; fi
