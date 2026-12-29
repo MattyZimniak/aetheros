@@ -1,0 +1,79 @@
+From cfe1414b73c1c1a9972b41781bbc40911e1e21ff Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 11:48:16 +0100
+Subject: [PATCH] =?UTF-8?q?AetherOS:=20ShutdownA=20zapisuje=20bufory=20sys?=
+ =?UTF-8?q?tem=C3=B3w=20plik=C3=B3w=20(ACTION=5FFLUSH)=20przed=20zamkni?=
+ =?UTF-8?q?=C4=99ciem=20AROS?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-unix/exec/shutdowna.c | 38 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/arch/all-unix/exec/shutdowna.c b/arch/all-unix/exec/shutdowna.c
+index 2f1f8378..8008a435 100644
+--- a/arch/all-unix/exec/shutdowna.c
++++ b/arch/all-unix/exec/shutdowna.c
+@@ -9,12 +9,47 @@
+ 
+ #include <aros/debug.h>
+ #include <proto/exec.h>
++#include <proto/dos.h>
++#include <dos/dosextens.h>
++#include <dos/dostags.h>
+ 
+ #include "exec_intern.h"
+ #include "exec_util.h"
+ 
+ /* See rom/exec/shutdowna.c for documentation */
+ 
++/*
++ * AetherOS: file systems such as SFS keep written blocks in their own buffers for up to a second
++ * (20 s while busy). Exiting the AROS process drops them, so before a normal shutdown or restart
++ * every mounted file system is asked to write them out (ACTION_FLUSH), as an Amiga user would wait
++ * for the disk light. Skipped when called from a plain task, an interrupt or in an emergency.
++ */
++static void aetheros_flush_filesystems(struct ExecBase *SysBase)
++{
++    struct Task *me = FindTask(NULL);
++    struct Library *DOSBase;
++    struct MsgPort *ports[32];
++    struct DosList *dl;
++    int n = 0, i;
++
++    if (me->tc_Node.ln_Type != NT_PROCESS)
++        return;
++    DOSBase = OpenLibrary("dos.library", 36);
++    if (!DOSBase)
++        return;
++
++    dl = LockDosList(LDF_DEVICES | LDF_READ);
++    while ((dl = NextDosEntry(dl, LDF_DEVICES)) && n < 32)
++        if (dl->dol_Task)
++            ports[n++] = dl->dol_Task;
++    UnLockDosList(LDF_DEVICES | LDF_READ);
++
++    for (i = 0; i < n; i++)
++        DoPkt(ports[i], ACTION_FLUSH, 0, 0, 0, 0, 0);
++
++    CloseLibrary(DOSBase);
++}
++
+ AROS_LH1(ULONG, ShutdownA,
+     AROS_LHA(ULONG, action, D0),
+     struct ExecBase *, SysBase, 173, Exec)
+@@ -38,6 +73,9 @@ AROS_LH1(ULONG, ShutdownA,
+         return 0; /* Unknown action code */
+     }
+ 
++    if (!(action & SD_FLAG_EMERGENCY))
++        aetheros_flush_filesystems(SysBase);
++
+     Exec_DoResetCallbacks((struct IntExecBase *)SysBase, action);
+ 
+     PD(SysBase).SysIFace->exit(exitcode);
+-- 
+2.43.0
+

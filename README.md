@@ -26,8 +26,9 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
 - **Wyłączanie i reset.** Przycisk zasilania wyłącza komputer. **Ctrl + lewa Amiga + prawa Amiga** robi reset jak na
   Amidze (lewa Amiga = lewy Windows; prawa Amiga = prawy Windows, a na X280 klawisz PrtSc między prawym Alt i prawym
   Ctrl albo Menu); działa też Ctrl + Alt + Delete. Klawisze obsługuje mały proces poza AROS, więc działają nawet
-  po zawieszeniu AROS. Shutdown i Reboot z Wanderera/CLI wyłączają albo restartują komputer. Przed każdym z nich
-  dane są zapisywane na dysk.
+  po zawieszeniu AROS. Shutdown i Reboot z Wanderera/CLI wyłączają albo restartują komputer; przedtem AROS każe
+  każdemu systemowi plików zapisać bufory (ACTION_FLUSH — SFS trzyma zapisy do 1 s, a przy pracy do 20 s),
+  a proces 1 robi sync.
 - **M2.2 — dźwięk.** AHI gra przez `alsa.audio` (ALSA, bez PulseAudio/PipeWire) na pierwszej karcie
   (`/etc/asound.conf` w initramfs: `plug` → `hw:0,0`). Proces 1 czeka na kartę HD Audio i odcisza wyjścia
   (głośność 80%), karty są w dzienniku startu. W AROS zostają tylko tryby ALSA (sterowniki kart AROS nie mają
