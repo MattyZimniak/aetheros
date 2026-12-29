@@ -1,0 +1,272 @@
+/*
+ * AetherOS libaether — intuition client: windows on aether-display (see include/aether/intuition.h).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#define _GNU_SOURCE
+#include <aether/intuition.h>
+#include <aether/dos.h>
+#include "display_proto.h"
+
+#include <errno.h>
+#include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#define MAX_WINDOWS 64
+#define QUEUE 256
+
+static int sock = -1;
+static struct AWindow *windows[MAX_WINDOWS];
+static struct dmsg queue[QUEUE];
+static int qhead, qtail;
+static struct AIntuiMessage cur;
+static int scr_w, scr_h;
+
+static int recv_dmsg(struct dmsg *m, int *fd, int block)
+{
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = { m, sizeof(*m) };
+    struct msghdr mh = { 0 };
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    if (fd)
+        *fd = -1;
+    ssize_t n = recvmsg(sock, &mh, (block ? 0 : MSG_DONTWAIT) | MSG_CMSG_CLOEXEC);
+    if (n <= 0)
+        return n == 0 ? (errno = EPIPE, -1) : -1;
+    for (struct cmsghdr *c = CMSG_FIRSTHDR(&mh); c; c = CMSG_NXTHDR(&mh, c))
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+        {
+            int got;
+            memcpy(&got, CMSG_DATA(c), sizeof(int));
+            if (fd)
+                *fd = got;
+            else
+                close(got);
+        }
+    return 0;
+}
+
+static int send_dmsg(const struct dmsg *m)
+{
+    return send(sock, m, sizeof(*m), MSG_NOSIGNAL) == (ssize_t)sizeof(*m) ? 0 : -1;
+}
+
+static struct AWindow *by_id(int id)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (windows[i] && windows[i]->id == id)
+            return windows[i];
+    return NULL;
+}
+
+static int map_buffer(struct AWindow *w, int fd, int width, int height)
+{
+    size_t size = (size_t)width * height * 4;
+    void *p = mmap(NULL, size ? size : 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED)
+        return -1;
+    if (w->rp.pixels)
+        munmap(w->rp.pixels, w->size ? w->size : 4);
+    if (w->fd >= 0)
+        close(w->fd);
+    w->fd = fd;
+    w->size = size;
+    w->Width = width;
+    w->Height = height;
+    struct AFont *font = w->rp.font;
+    aeth_init_rastport(&w->rp, p, width, height, width);
+    if (font)
+        w->rp.font = font;
+    return 0;
+}
+
+/* Wait for a reply of one type; events that come first are queued */
+static int wait_reply(uint32_t type, struct dmsg *out, int *fd)
+{
+    for (;;)
+    {
+        struct dmsg m;
+        int f;
+        if (recv_dmsg(&m, &f, 1) < 0)
+            return -1;
+        if (m.type == type)
+        {
+            *out = m;
+            if (fd) *fd = f; else if (f >= 0) close(f);
+            return 0;
+        }
+        if (m.type == DM_NEWSIZE)
+        {
+            struct AWindow *w = by_id(m.win);
+            if (w && f >= 0)
+                map_buffer(w, f, m.c, m.d);
+            else if (f >= 0)
+                close(f);
+        }
+        else if (f >= 0)
+            close(f);
+        if ((qtail + 1) % QUEUE != qhead)
+        {
+            queue[qtail] = m;
+            qtail = (qtail + 1) % QUEUE;
+        }
+    }
+}
+
+int aeth_intuition_open(void)
+{
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    if (sock >= 0)
+        return 0;
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s/display", aeth_rundir());
+    sock = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (sock < 0)
+        return -1;
+    if (connect(sock, (struct sockaddr *)&a, sizeof(a)) < 0)
+    {
+        close(sock);
+        sock = -1;
+        return -1;
+    }
+    struct dmsg m = { .type = DM_SCREEN_INFO };
+    if (send_dmsg(&m) < 0 || wait_reply(DM_SCREEN, &m, NULL) < 0)
+        return -1;
+    scr_w = m.c;
+    scr_h = m.d;
+    return 0;
+}
+
+int aeth_intuition_fd(void)
+{
+    return aeth_intuition_open() == 0 ? sock : -1;
+}
+
+void aeth_screen_size(int *w, int *h)
+{
+    aeth_intuition_open();
+    if (w) *w = scr_w;
+    if (h) *h = scr_h;
+}
+
+struct AWindow *aeth_open_window(int x, int y, int w, int h, const char *title, uint32_t flags, uint32_t idcmp)
+{
+    struct dmsg m = { .type = DM_OPEN_WINDOW, .a = x, .b = y, .c = w, .d = h, .e = flags, .f = idcmp };
+    int fd, slot;
+    if (aeth_intuition_open() < 0)
+        return NULL;
+    for (slot = 0; slot < MAX_WINDOWS && windows[slot]; slot++)
+        ;
+    if (slot == MAX_WINDOWS)
+        return NULL;
+    snprintf(m.text, sizeof(m.text), "%s", title ? title : "");
+    if (send_dmsg(&m) < 0 || wait_reply(DM_WINDOW, &m, &fd) < 0 || m.a < 0 || fd < 0)
+        return NULL;
+    struct AWindow *win = calloc(1, sizeof(*win));
+    win->id = m.win;
+    win->fd = -1;
+    win->Flags = flags;
+    win->IDCMP = idcmp;
+    if (map_buffer(win, fd, m.c, m.d) < 0)
+    {
+        close(fd);
+        free(win);
+        return NULL;
+    }
+    windows[slot] = win;
+    return win;
+}
+
+void aeth_close_window(struct AWindow *w)
+{
+    if (!w)
+        return;
+    struct dmsg m = { .type = DM_CLOSE_WINDOW, .win = w->id };
+    send_dmsg(&m);
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (windows[i] == w)
+            windows[i] = NULL;
+    munmap(w->rp.pixels, w->size ? w->size : 4);
+    close(w->fd);
+    free(w);
+}
+
+void aeth_set_window_title(struct AWindow *w, const char *title)
+{
+    struct dmsg m = { .type = DM_SET_TITLE, .win = w->id };
+    snprintf(m.text, sizeof(m.text), "%s", title);
+    send_dmsg(&m);
+}
+
+void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height)
+{
+    struct dmsg m = { .type = DM_REFRESH, .win = w->id, .a = x, .b = y, .c = width, .d = height };
+    send_dmsg(&m);
+}
+
+static struct AIntuiMessage *to_imsg(const struct dmsg *m)
+{
+    memset(&cur, 0, sizeof(cur));
+    cur.IDCMPWindow = by_id(m->win);
+    cur.Class = m->e;
+    cur.Code = m->f;
+    cur.Qualifier = (uint32_t)m->a;
+    cur.MouseX = m->b;
+    cur.MouseY = m->c;
+    memcpy(cur.Text, m->text, sizeof(cur.Text) - 1);
+    return &cur;
+}
+
+static struct AIntuiMessage *next(int block)
+{
+    for (;;)
+    {
+        if (qhead != qtail)
+        {
+            struct dmsg m = queue[qhead];
+            qhead = (qhead + 1) % QUEUE;
+            if (m.type == DM_EVENT)
+                return to_imsg(&m);
+            continue;
+        }
+        struct dmsg m;
+        int fd;
+        if (sock < 0 || recv_dmsg(&m, &fd, block) < 0)
+            return NULL;
+        if (m.type == DM_NEWSIZE)
+        {
+            struct AWindow *w = by_id(m.win);
+            if (w && fd >= 0 && map_buffer(w, fd, m.c, m.d) == 0)
+            {
+                struct dmsg ev = { .type = DM_EVENT, .win = m.win, .e = IDCMP_NEWSIZE };
+                return to_imsg(&ev);
+            }
+            if (fd >= 0)
+                close(fd);
+            continue;
+        }
+        if (fd >= 0)
+            close(fd);
+        if (m.type == DM_EVENT)
+            return to_imsg(&m);
+    }
+}
+
+struct AIntuiMessage *aeth_get_imsg(void)  { return next(0); }
+struct AIntuiMessage *aeth_wait_imsg(void) { return next(1); }
+
+/* for test programs: not in the public header */
+int aeth_display_test(const struct dmsg *m);
+int aeth_display_test(const struct dmsg *m)
+{
+    if (aeth_intuition_open() < 0)
+        return -1;
+    return send_dmsg(m);
+}

@@ -16,7 +16,12 @@ LIBOBJ  := $(LIBSRC:%.c=$(BUILD)/%.o)
 TESTS   := $(patsubst tests/%.c,$(BUILD)/tests/%,$(wildcard tests/*.c))
 
 CMDS    := $(patsubst c/%.c,$(BUILD)/C/%,$(wildcard c/*.c))
-PROGS   := $(BUILD)/init/aether-init $(CMDS)
+PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display
+
+DISPSRC := $(wildcard display/*.c)
+$(BUILD)/System/aether-display: $(DISPSRC) display/display.h lib/display_proto.h $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags libdrm) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs libdrm) $(LDFLAGS)
 
 all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
 

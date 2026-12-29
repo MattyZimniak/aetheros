@@ -1,0 +1,41 @@
+/*
+ * AetherOS — the protocol between aether-display and its clients (private to libaether and the display).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * A SOCK_SEQPACKET socket at <rundir>/display. Every packet is one struct dmsg; a window's pixel
+ * buffer (a memfd, Width*Height*4 bytes) travels with DM_WINDOW / DM_NEWSIZE as SCM_RIGHTS.
+ */
+#ifndef AETHER_DISPLAY_PROTO_H
+#define AETHER_DISPLAY_PROTO_H
+
+#include <stdint.h>
+
+enum
+{
+    /* client -> display */
+    DM_OPEN_WINDOW = 1,     /* a,b = x,y  c,d = inner w,h  e = flags  f = idcmp  text = title */
+    DM_CLOSE_WINDOW,        /* win */
+    DM_REFRESH,             /* win, a,b,c,d = rectangle inside */
+    DM_SET_TITLE,           /* win, text */
+    DM_SCREEN_INFO,         /* -> DM_SCREEN */
+    DM_SCREENSHOT,          /* text = Linux path of a PPM file (test builds) */
+    DM_INJECT_KEY,          /* a = Linux key code, b = 1 down / 0 up (test builds) */
+    DM_INJECT_MOUSE,        /* a,b = absolute x,y; c = buttons mask (test builds) */
+
+    /* display -> client */
+    DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */
+    DM_SCREEN,              /* c,d = screen w,h */
+    DM_EVENT,               /* win, e = class, f = code, a = qualifier, b,c = mouse x,y, text = UTF-8 */
+    DM_NEWSIZE,             /* win, c,d = new inner w,h; with a new buffer fd */
+};
+
+struct dmsg
+{
+    uint32_t type;
+    int32_t  win;
+    int32_t  a, b, c, d;
+    uint32_t e, f;
+    char     text[128];
+};
+
+#endif

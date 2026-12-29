@@ -1,0 +1,943 @@
+/*
+ * AetherOS aether-display — the screen: Workbench screen, windows with Amiga-style borders and
+ * gadgets, pointer, keyboard and mouse, and the protocol for programs (lib/display_proto.h).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ *   aether-display [OUTPUT]     OUTPUT: drm (default), fbdev, mem:WIDTHxHEIGHT (tests, no hardware)
+ *
+ * Clicking a window activates it without raising it, as on the Amiga; the depth gadget sends it
+ * to the front or back. The title bar drags, the bottom-right gadget sizes, the zoom gadget
+ * toggles a large size, the close gadget tells the program (IDCMP_CLOSEWINDOW).
+ * SIGUSR1 after sleep: the display mode is set again and everything redrawn.
+ */
+#define _GNU_SOURCE
+#include "display.h"
+#include "../lib/display_proto.h"
+#include <aether/dos.h>
+#include <aether/graphics.h>
+#include <aether/intuition.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input-event-codes.h>
+#include <linux/kd.h>
+#include <poll.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#define MAXCLIENTS 64
+#define MAXWIN     128
+#define SCREEN_TITLE "AetherOS Workbench Screen"
+
+struct client { int fd; };
+
+struct win
+{
+    int       id;
+    int       client;               /* index in clients[] */
+    int       x, y;                 /* outer top-left */
+    int       iw, ih;               /* inside */
+    uint32_t  flags, idcmp;
+    char      title[128];
+    int       memfd;
+    uint32_t *buf;
+    size_t    size;
+    int       zx, zy, ziw, zih;     /* the other size for the zoom gadget */
+    int       zoomed;
+};
+
+static struct output out;
+static uint32_t *shadow;
+static struct ARastPort srp;        /* draws into shadow */
+static struct AFont *font;
+static struct client clients[MAXCLIENTS];
+static struct win *wins[MAXWIN];    /* stacking order: [0] at the back */
+static int nwins, next_id = 1;
+static struct win *active;
+static int px, py, pbuttons;        /* pointer */
+static int dirty_x0 = 1 << 30, dirty_y0 = 1 << 30, dirty_x1 = -1, dirty_y1 = -1;
+static int listen_fd = -1;
+static int bar_h;                   /* screen title bar height */
+static int testing;
+static volatile sig_atomic_t resumed, quit;
+
+/* interaction in progress */
+enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS };
+static int mode = NONE;
+static struct win *grab;
+static int grab_dx, grab_dy, size_w, size_h;
+
+/* ------------------------------------------------------------------ geometry */
+
+static int b_left(struct win *w)   { return (w->flags & WFLG_BORDERLESS) ? 0 : 4; }
+static int b_top(struct win *w)    { return (w->flags & WFLG_BORDERLESS) ? 0 : font->height + 6; }
+static int b_right(struct win *w)  { return (w->flags & WFLG_BORDERLESS) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 18 : 4; }
+static int b_bottom(struct win *w) { return (w->flags & WFLG_BORDERLESS) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 10 : 4; }
+static int outer_w(struct win *w)  { return w->iw + b_left(w) + b_right(w); }
+static int outer_h(struct win *w)  { return w->ih + b_top(w) + b_bottom(w); }
+static int gad_w(struct win *w)    { return b_top(w) + 4; }   /* title bar gadgets are a little wider than high */
+
+static void damage(int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    if (x < dirty_x0) dirty_x0 = x;
+    if (y < dirty_y0) dirty_y0 = y;
+    if (x + w > dirty_x1) dirty_x1 = x + w;
+    if (y + h > dirty_y1) dirty_y1 = y + h;
+}
+
+static void damage_win(struct win *w)
+{
+    damage(w->x, w->y, outer_w(w), outer_h(w));
+}
+
+/* ------------------------------------------------------------------ drawing */
+
+static void draw_close(struct ARastPort *rp, int x, int y, int w, int h)
+{
+    /* a small raised square in the middle */
+    int s = h / 3;
+    int cx = x + w / 2 - s / 2, cy = y + h / 2 - s / 2;
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, cx, cy, cx + s, cy + s);
+    aeth_bevel(rp, cx, cy, s + 1, s + 1, 0);
+}
+
+static void draw_depth(struct ARastPort *rp, int x, int y, int w, int h)
+{
+    /* two overlapping frames: the front one filled */
+    int s = h / 2;
+    int x0 = x + w / 2 - s + 1, y0 = y + h / 2 - s / 2 - 2;
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, x0, y0); aeth_draw(rp, x0 + s, y0); aeth_draw(rp, x0 + s, y0 + s - 2);
+    aeth_draw(rp, x0, y0 + s - 2); aeth_draw(rp, x0, y0);
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, x0 + s / 2, y0 + s / 2, x0 + s / 2 + s, y0 + s / 2 + s - 2);
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, x0 + s / 2, y0 + s / 2); aeth_draw(rp, x0 + s / 2 + s, y0 + s / 2);
+    aeth_draw(rp, x0 + s / 2 + s, y0 + s / 2 + s - 2); aeth_draw(rp, x0 + s / 2, y0 + s / 2 + s - 2);
+    aeth_draw(rp, x0 + s / 2, y0 + s / 2);
+}
+
+static void draw_zoom(struct ARastPort *rp, int x, int y, int w, int h)
+{
+    int s = h / 2;
+    int x0 = x + w / 2 - s, y0 = y + h / 2 - s / 2 - 1;
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, x0, y0); aeth_draw(rp, x0 + 2 * s, y0); aeth_draw(rp, x0 + 2 * s, y0 + s);
+    aeth_draw(rp, x0, y0 + s); aeth_draw(rp, x0, y0);
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, x0 + 2, y0 + 2, x0 + s, y0 + s - 2);
+}
+
+static void draw_size(struct ARastPort *rp, int x, int y, int w, int h)
+{
+    /* a corner: two bevelled triangles' worth of lines */
+    rp->apen = PEN_SHINE;
+    for (int i = 2; i < h - 2; i++)
+    {
+        aeth_move(rp, x + w - 3 - (i * (w - 6)) / (h - 4), y + i);
+        aeth_draw(rp, x + w - 4, y + i);
+    }
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, x + 3, y + h - 3); aeth_draw(rp, x + w - 3, y + h - 3); aeth_draw(rp, x + w - 3, y + 2);
+}
+
+static void draw_window(struct win *w)
+{
+    struct ARastPort *rp = &srp;
+    int ox = w->x, oy = w->y, ow = outer_w(w), oh = outer_h(w);
+    int bt = b_top(w), bl = b_left(w), br = b_right(w), bb = b_bottom(w);
+
+    if (!(w->flags & WFLG_BORDERLESS))
+    {
+        int act = (w == active);
+        /* frame */
+        rp->apen = act ? PEN_FILL : PEN_BACKGROUND;
+        aeth_rect_fill(rp, ox, oy, ox + ow - 1, oy + bt - 1);
+        aeth_rect_fill(rp, ox, oy + bt, ox + bl - 1, oy + oh - 1);
+        aeth_rect_fill(rp, ox + ow - br, oy + bt, ox + ow - 1, oy + oh - 1);
+        aeth_rect_fill(rp, ox, oy + oh - bb, ox + ow - 1, oy + oh - 1);
+        aeth_bevel(rp, ox, oy, ow, oh, 0);
+        /* the inside's edge: a recessed line */
+        aeth_bevel(rp, ox + bl - 1, oy + bt - 1, w->iw + 2, w->ih + 2, 1);
+
+        /* title bar gadgets */
+        int gw = gad_w(w), tx = ox + 4;
+        if (w->flags & WFLG_CLOSEGADGET)
+        {
+            aeth_bevel(rp, ox, oy, gw, bt, mode == CLOSE_PRESS && grab == w);
+            draw_close(rp, ox, oy, gw, bt);
+            tx = ox + gw + 4;
+        }
+        int right = ox + ow;
+        if (w->flags & WFLG_DEPTHGADGET)
+        {
+            right -= gw;
+            aeth_bevel(rp, right, oy, gw, bt, mode == DEPTH_PRESS && grab == w);
+            draw_depth(rp, right, oy, gw, bt);
+        }
+        if (w->flags & WFLG_SIZEGADGET)
+        {
+            right -= gw;
+            aeth_bevel(rp, right, oy, gw, bt, mode == ZOOM_PRESS && grab == w);
+            draw_zoom(rp, right, oy, gw, bt);
+            /* sizing gadget */
+            aeth_bevel(rp, ox + ow - br, oy + oh - bb, br, bb, mode == SIZE && grab == w);
+            draw_size(rp, ox + ow - br, oy + oh - bb, br, bb);
+        }
+        /* title */
+        int save_cx1 = rp->cx1;
+        if (right - 4 < rp->cx1)
+            rp->cx1 = right - 4 > rp->cx0 ? right - 4 : rp->cx0;
+        rp->apen = act ? PEN_SHINE : PEN_TEXT;
+        rp->jam2 = 0;
+        aeth_move(rp, tx, oy + (bt - font->height) / 2 + font->baseline);
+        aeth_text(rp, w->title, -1);
+        rp->cx1 = save_cx1;
+    }
+    /* the inside: the program's pixels */
+    if (w->buf)
+        aeth_blit(rp, ox + bl, oy + bt, w->buf, w->iw, 0, 0, w->iw, w->ih);
+}
+
+static void draw_screen_bar(void)
+{
+    struct ARastPort *rp = &srp;
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, 0, 0, out.width - 1, bar_h - 2);
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, 0, bar_h - 1);
+    aeth_draw(rp, out.width - 1, bar_h - 1);
+    rp->apen = PEN_TEXT;
+    rp->jam2 = 0;
+    aeth_move(rp, 6, (bar_h - font->height) / 2 + font->baseline);
+    aeth_text(rp, SCREEN_TITLE, -1);
+    /* screen depth gadget */
+    int gw = bar_h + 4;
+    aeth_bevel(rp, out.width - gw, 0, gw, bar_h, 0);
+    draw_depth(rp, out.width - gw, 0, gw, bar_h - 1);
+}
+
+/* the pointer: an arrow, red with a dark outline and a light edge */
+static const char *arrow[] = {
+    "KK..........",
+    "KWK.........",
+    "KRWK........",
+    "KRRWK.......",
+    "KRRRWK......",
+    "KRRRRWK.....",
+    "KRRRRRWK....",
+    "KRRRRRRWK...",
+    "KRRRRRRRWK..",
+    "KRRRRRRRRWK.",
+    "KRRRRRKKKKKK",
+    "KRRKRRK.....",
+    "KRK.KRRK....",
+    "KK..KRRK....",
+    "K....KRRK...",
+    ".....KRRK...",
+    "......KK....",
+};
+#define ARROW_W 12
+#define ARROW_H 17
+
+static uint32_t arrow_px(char c)
+{
+    return c == 'K' ? 0xFF000000u : c == 'W' ? 0xFFFFFFFFu : c == 'R' ? 0xFFE0402Au : 0;
+}
+
+static void draw_soft_pointer(void)
+{
+    for (int y = 0; y < ARROW_H; y++)
+        for (int x = 0; x < ARROW_W; x++)
+        {
+            uint32_t c = arrow_px(arrow[y][x]);
+            if (c)
+            {
+                srp.apen = c & 0xFFFFFF;
+                aeth_write_pixel(&srp, px + x, py + y);
+            }
+        }
+}
+
+static void compose(void)
+{
+    if (dirty_x1 < 0)
+        return;
+    int x0 = dirty_x0 < 0 ? 0 : dirty_x0, y0 = dirty_y0 < 0 ? 0 : dirty_y0;
+    int x1 = dirty_x1 > out.width ? out.width : dirty_x1, y1 = dirty_y1 > out.height ? out.height : dirty_y1;
+    dirty_x0 = dirty_y0 = 1 << 30;
+    dirty_x1 = dirty_y1 = -1;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    aeth_set_clip(&srp, x0, y0, x1, y1);
+    srp.apen = PEN_BACKGROUND;
+    aeth_rect_fill(&srp, x0, y0, x1 - 1, y1 - 1);
+    if (y0 < bar_h)
+        draw_screen_bar();
+    for (int i = 0; i < nwins; i++)
+    {
+        struct win *w = wins[i];
+        if (w->x < x1 && w->y < y1 && w->x + outer_w(w) > x0 && w->y + outer_h(w) > y0)
+            draw_window(w);
+    }
+    if (!out.hw_cursor)
+        draw_soft_pointer();
+    aeth_set_clip(&srp, 0, 0, out.width, out.height);
+    out_flush(&out, shadow, x0, y0, x1 - x0, y1 - y0);
+}
+
+/* ------------------------------------------------------------------ clients */
+
+static int send_msg(int ci, const struct dmsg *m, int fd)
+{
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = { (void *)m, sizeof(*m) };
+    struct msghdr mh = { 0 };
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    if (fd >= 0)
+    {
+        memset(cbuf, 0, sizeof(cbuf));
+        mh.msg_control = cbuf;
+        mh.msg_controllen = sizeof(cbuf);
+        struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+        c->cmsg_level = SOL_SOCKET;
+        c->cmsg_type = SCM_RIGHTS;
+        c->cmsg_len = CMSG_LEN(sizeof(int));
+        memcpy(CMSG_DATA(c), &fd, sizeof(int));
+    }
+    if (clients[ci].fd < 0)
+        return -1;
+    /* never block the display on a slow program: drop the event instead */
+    return sendmsg(clients[ci].fd, &mh, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 ? -1 : 0;
+}
+
+static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx, int my, const char *text)
+{
+    if (!w || !(w->idcmp & cls))
+        return;
+    struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = cls, .f = code, .a = (int32_t)q, .b = mx, .c = my };
+    if (text)
+        snprintf(m.text, sizeof(m.text), "%s", text);
+    send_msg(w->client, &m, -1);
+}
+
+static int new_buffer(struct win *w, int iw, int ih)
+{
+    size_t size = (size_t)iw * ih * 4;
+    int fd = memfd_create("aether-window", MFD_CLOEXEC);
+    if (fd < 0 || ftruncate(fd, (off_t)(size ? size : 4)) < 0)
+    {
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    uint32_t *p = mmap(NULL, size ? size : 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED)
+    {
+        close(fd);
+        return -1;
+    }
+    for (size_t i = 0; i < (size_t)iw * ih; i++)
+        p[i] = PEN_BACKGROUND;
+    if (w->buf)
+        munmap(w->buf, w->size ? w->size : 4);
+    if (w->memfd >= 0)
+        close(w->memfd);
+    w->buf = p;
+    w->size = size;
+    w->memfd = fd;
+    w->iw = iw;
+    w->ih = ih;
+    return 0;
+}
+
+static void set_active(struct win *w)
+{
+    if (w == active)
+        return;
+    if (active)
+    {
+        event(active, IDCMP_INACTIVEWINDOW, 0, 0, 0, 0, NULL);
+        damage_win(active);
+    }
+    active = w;
+    if (w)
+    {
+        event(w, IDCMP_ACTIVEWINDOW, 0, 0, 0, 0, NULL);
+        damage_win(w);
+    }
+}
+
+static void raise_win(struct win *w, int front)
+{
+    int i;
+    for (i = 0; i < nwins && wins[i] != w; i++)
+        ;
+    if (i == nwins)
+        return;
+    memmove(&wins[i], &wins[i + 1], (size_t)(nwins - i - 1) * sizeof(wins[0]));
+    if (front)
+        wins[nwins - 1] = w;
+    else
+    {
+        /* behind everything but backdrop windows */
+        int k = 0;
+        while (k < nwins - 1 && (wins[k]->flags & WFLG_BACKDROP))
+            k++;
+        memmove(&wins[k + 1], &wins[k], (size_t)(nwins - 1 - k) * sizeof(wins[0]));
+        wins[k] = w;
+    }
+    damage_win(w);
+}
+
+static void remove_win(struct win *w)
+{
+    int i;
+    for (i = 0; i < nwins && wins[i] != w; i++)
+        ;
+    if (i == nwins)
+        return;
+    damage_win(w);
+    memmove(&wins[i], &wins[i + 1], (size_t)(nwins - i - 1) * sizeof(wins[0]));
+    nwins--;
+    if (grab == w)
+    {
+        grab = NULL;
+        mode = NONE;
+    }
+    if (active == w)
+    {
+        active = NULL;
+        /* the topmost window that is left becomes active, as a convenience */
+        if (nwins)
+            set_active(wins[nwins - 1]);
+    }
+    if (w->buf)
+        munmap(w->buf, w->size ? w->size : 4);
+    if (w->memfd >= 0)
+        close(w->memfd);
+    free(w);
+}
+
+static struct win *by_id(int ci, int id)
+{
+    for (int i = 0; i < nwins; i++)
+        if (wins[i]->id == id && wins[i]->client == ci)
+            return wins[i];
+    return NULL;
+}
+
+static void clamp_pos(struct win *w)
+{
+    if (w->x + outer_w(w) > out.width) w->x = out.width - outer_w(w);
+    if (w->y + outer_h(w) > out.height) w->y = out.height - outer_h(w);
+    if (w->x < 0) w->x = 0;
+    if (w->y < bar_h) w->y = bar_h;
+}
+
+static void write_ppm(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return;
+    fprintf(f, "P6\n%d %d\n255\n", out.width, out.height);
+    for (int i = 0; i < out.width * out.height; i++)
+    {
+        uint32_t c = shadow[i];
+        unsigned char rgb[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
+        fwrite(rgb, 1, 3, f);
+    }
+    fclose(f);
+}
+
+static void pointer_to(int x, int y);
+static void button(int b, int down);
+static void key(int code, int down, uint32_t q, const char *text);
+
+static void client_msg(int ci)
+{
+    struct dmsg m;
+    ssize_t n = recv(clients[ci].fd, &m, sizeof(m), MSG_DONTWAIT);
+    if (n <= 0)
+    {
+        if (n == 0 || (errno != EAGAIN && errno != EINTR))
+        {
+            /* the program ended: its windows go */
+            for (int i = nwins - 1; i >= 0; i--)
+                if (wins[i]->client == ci)
+                    remove_win(wins[i]);
+            close(clients[ci].fd);
+            clients[ci].fd = -1;
+        }
+        return;
+    }
+    if (n != sizeof(m))
+        return;
+    m.text[sizeof(m.text) - 1] = 0;
+    struct win *w = by_id(ci, m.win);
+    switch (m.type)
+    {
+    case DM_SCREEN_INFO:
+    {
+        struct dmsg r = { .type = DM_SCREEN, .c = out.width, .d = out.height };
+        send_msg(ci, &r, -1);
+        break;
+    }
+    case DM_OPEN_WINDOW:
+    {
+        struct dmsg r = { .type = DM_WINDOW, .a = -1 };
+        if (nwins < MAXWIN && m.c > 0 && m.d > 0 && m.c <= 8192 && m.d <= 8192)
+        {
+            struct win *nw = calloc(1, sizeof(*nw));
+            nw->memfd = -1;
+            nw->id = next_id++;
+            nw->client = ci;
+            nw->flags = m.e;
+            nw->idcmp = m.f | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE;
+            snprintf(nw->title, sizeof(nw->title), "%s", m.text);
+            int iw = m.c, ih = m.d;
+            if (iw > out.width - 24) iw = out.width - 24;
+            if (ih > out.height - bar_h - b_top(nw) - b_bottom(nw)) ih = out.height - bar_h - b_top(nw) - b_bottom(nw);
+            if (new_buffer(nw, iw, ih) == 0)
+            {
+                if (m.a < 0 || m.b < 0)
+                {
+                    /* cascade from the top left */
+                    static int cascade;
+                    nw->x = 24 + (cascade % 8) * 24;
+                    nw->y = bar_h + 12 + (cascade % 8) * 24;
+                    cascade++;
+                }
+                else
+                {
+                    nw->x = m.a;
+                    nw->y = m.b;
+                }
+                clamp_pos(nw);
+                nw->zx = 0;
+                nw->zy = bar_h;
+                nw->ziw = out.width - b_left(nw) - b_right(nw);
+                nw->zih = out.height - bar_h - b_top(nw) - b_bottom(nw);
+                wins[nwins++] = nw;
+                if (nw->flags & WFLG_BACKDROP)
+                    raise_win(nw, 0);
+                r.a = 0;
+                r.win = nw->id;
+                r.c = nw->iw;
+                r.d = nw->ih;
+                send_msg(ci, &r, nw->memfd);
+                if (nw->flags & WFLG_ACTIVATE)
+                    set_active(nw);
+                damage_win(nw);
+                break;
+            }
+            free(nw);
+        }
+        send_msg(ci, &r, -1);
+        break;
+    }
+    case DM_CLOSE_WINDOW:
+        if (w)
+            remove_win(w);
+        break;
+    case DM_REFRESH:
+        if (w)
+        {
+            int x = m.a, y = m.b, ww = m.c, hh = m.d;
+            if (ww <= 0 || hh <= 0) { x = 0; y = 0; ww = w->iw; hh = w->ih; }
+            damage(w->x + b_left(w) + x, w->y + b_top(w) + y, ww, hh);
+        }
+        break;
+    case DM_SET_TITLE:
+        if (w)
+        {
+            snprintf(w->title, sizeof(w->title), "%s", m.text);
+            damage(w->x, w->y, outer_w(w), b_top(w));
+        }
+        break;
+    case DM_SCREENSHOT:
+        if (testing)
+        {
+            compose();
+            write_ppm(m.text);
+            struct dmsg r = { .type = DM_SCREEN, .c = out.width, .d = out.height };
+            send_msg(ci, &r, -1);         /* done */
+        }
+        break;
+    case DM_INJECT_KEY:
+        if (testing)
+        {
+            /* test keys: letters and digits as US, no qualifiers beyond those injected */
+            static uint32_t tq;
+            const char *t = m.text[0] ? m.text : NULL;
+            if (m.a == KEY_LEFTSHIFT) { if (m.b) tq |= IEQUALIFIER_LSHIFT; else tq &= ~IEQUALIFIER_LSHIFT; }
+            if (m.a == KEY_LEFTCTRL) { if (m.b) tq |= IEQUALIFIER_CONTROL; else tq &= ~IEQUALIFIER_CONTROL; }
+            key(m.a, m.b, tq, m.b ? t : NULL);
+        }
+        break;
+    case DM_INJECT_MOUSE:
+        if (testing)
+        {
+            pointer_to(m.a, m.b);
+            for (int b = 0; b < 3; b++)
+                if (((m.c >> b) & 1) != ((pbuttons >> b) & 1))
+                    button(b, (m.c >> b) & 1);
+        }
+        break;
+    }
+}
+
+/* ------------------------------------------------------------------ interaction */
+
+static struct win *win_at(int x, int y)
+{
+    for (int i = nwins - 1; i >= 0; i--)
+    {
+        struct win *w = wins[i];
+        if (x >= w->x && y >= w->y && x < w->x + outer_w(w) && y < w->y + outer_h(w))
+            return w;
+    }
+    return NULL;
+}
+
+static void pointer_to(int x, int y)
+{
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= out.width) x = out.width - 1;
+    if (y >= out.height) y = out.height - 1;
+    if (!out.hw_cursor)
+    {
+        damage(px, py, ARROW_W, ARROW_H);
+        damage(x, y, ARROW_W, ARROW_H);
+    }
+    px = x;
+    py = y;
+    out_cursor_move(&out, x, y);
+
+    if (mode == DRAG && grab)
+    {
+        damage_win(grab);
+        grab->x = px - grab_dx;
+        grab->y = py - grab_dy;
+        clamp_pos(grab);
+        damage_win(grab);
+    }
+    else if (mode == SIZE && grab)
+    {
+        /* the new size shows when the button goes up; meanwhile the frame follows as an outline */
+        damage(grab->x, grab->y, size_w, size_h);
+        size_w = px - grab->x + grab_dx;
+        size_h = py - grab->y + grab_dy;
+        if (size_w < 80) size_w = 80;
+        if (size_h < b_top(grab) + b_bottom(grab) + 16) size_h = b_top(grab) + b_bottom(grab) + 16;
+        damage(grab->x, grab->y, size_w + 1, size_h + 1);
+    }
+    else if (active && (active->idcmp & IDCMP_MOUSEMOVE) && (active->flags & WFLG_REPORTMOUSE || mode == INSIDE_PRESS))
+        event(active, IDCMP_MOUSEMOVE, 0, 0, px - active->x - b_left(active), py - active->y - b_top(active), NULL);
+}
+
+static void resize_win(struct win *w, int iw, int ih)
+{
+    if (iw == w->iw && ih == w->ih)
+        return;
+    damage_win(w);
+    if (new_buffer(w, iw, ih) == 0)
+    {
+        struct dmsg r = { .type = DM_NEWSIZE, .win = w->id, .c = iw, .d = ih };
+        send_msg(w->client, &r, w->memfd);
+    }
+    clamp_pos(w);
+    damage_win(w);
+}
+
+static void button(int b, int down)
+{
+    if (down)
+        pbuttons |= 1 << b;
+    else
+        pbuttons &= ~(1 << b);
+
+    if (b != 0)
+    {
+        /* right and middle: to the active window (menus come later) */
+        if (active)
+            event(active, IDCMP_MOUSEBUTTONS, b == 1 ? (down ? MENUDOWN : MENUUP) : (down ? MIDDLEDOWN : MIDDLEUP), 0,
+                  px - active->x - b_left(active), py - active->y - b_top(active), NULL);
+        return;
+    }
+
+    if (down)
+    {
+        struct win *w = win_at(px, py);
+        if (!w)
+        {
+            /* screen bar depth gadget: windows all to the back / front is not ours to do; nothing */
+            set_active(NULL);
+            return;
+        }
+        set_active(w);
+        int lx = px - w->x, ly = py - w->y;
+        int gw = gad_w(w), ow = outer_w(w), oh = outer_h(w);
+        grab = w;
+        if (!(w->flags & WFLG_BORDERLESS) && ly < b_top(w))
+        {
+            int right = ow;
+            if ((w->flags & WFLG_CLOSEGADGET) && lx < gw) { mode = CLOSE_PRESS; damage_win(w); return; }
+            if (w->flags & WFLG_DEPTHGADGET) { right -= gw; if (lx >= right) { mode = DEPTH_PRESS; damage_win(w); return; } }
+            if (w->flags & WFLG_SIZEGADGET) { right -= gw; if (lx >= right) { mode = ZOOM_PRESS; damage_win(w); return; } }
+            if (w->flags & WFLG_DRAGBAR) { mode = DRAG; grab_dx = lx; grab_dy = ly; return; }
+        }
+        if ((w->flags & WFLG_SIZEGADGET) && lx >= ow - b_right(w) && ly >= oh - b_bottom(w))
+        {
+            mode = SIZE;
+            grab_dx = ow - lx;
+            grab_dy = oh - ly;
+            size_w = ow;
+            size_h = oh;
+            return;
+        }
+        int ix = lx - b_left(w), iy = ly - b_top(w);
+        if (ix >= 0 && iy >= 0 && ix < w->iw && iy < w->ih)
+        {
+            mode = INSIDE_PRESS;
+            event(w, IDCMP_MOUSEBUTTONS, SELECTDOWN, 0, ix, iy, NULL);
+        }
+        else
+            mode = NONE;
+        return;
+    }
+
+    /* release */
+    struct win *w = grab;
+    int was = mode;
+    mode = NONE;
+    grab = NULL;
+    if (!w)
+        return;
+    int lx = px - w->x, ly = py - w->y, gw = gad_w(w), ow = outer_w(w);
+    int on_bar = ly >= 0 && ly < b_top(w);
+    switch (was)
+    {
+    case CLOSE_PRESS:
+        damage_win(w);
+        if (on_bar && lx >= 0 && lx < gw)
+            event(w, IDCMP_CLOSEWINDOW, 0, 0, 0, 0, NULL);
+        break;
+    case DEPTH_PRESS:
+        damage_win(w);
+        if (on_bar && lx >= ow - gw && lx < ow)
+            raise_win(w, wins[nwins - 1] != w);
+        break;
+    case ZOOM_PRESS:
+        damage_win(w);
+        if (on_bar)
+        {
+            int ox = w->x, oy = w->y, oiw = w->iw, oih = w->ih;
+            w->x = w->zx;
+            w->y = w->zy;
+            resize_win(w, w->ziw, w->zih);
+            w->zx = ox; w->zy = oy; w->ziw = oiw; w->zih = oih;
+            damage_win(w);
+        }
+        break;
+    case SIZE:
+        damage(w->x, w->y, size_w + 1, size_h + 1);
+        resize_win(w, size_w - b_left(w) - b_right(w), size_h - b_top(w) - b_bottom(w));
+        break;
+    case INSIDE_PRESS:
+        event(w, IDCMP_MOUSEBUTTONS, SELECTUP, 0, px - w->x - b_left(w), py - w->y - b_top(w), NULL);
+        break;
+    }
+}
+
+static void key(int code, int down, uint32_t q, const char *text)
+{
+    if (!active)
+        return;
+    event(active, IDCMP_RAWKEY, (uint32_t)code | (down ? 0 : IEQUALIFIER_RELEASE), q, 0, 0, text);
+    if (down && text && text[0])
+        event(active, IDCMP_VANILLAKEY, (unsigned char)text[0], q, 0, 0, text);
+}
+
+/* the sizing outline, drawn over the composed screen */
+static void draw_overlay(void)
+{
+    if (mode != SIZE || !grab)
+        return;
+    struct ARastPort *rp = &srp;
+    aeth_set_clip(rp, 0, 0, out.width, out.height);
+    rp->apen = PEN_SHADOW;
+    aeth_move(rp, grab->x, grab->y);
+    aeth_draw(rp, grab->x + size_w, grab->y);
+    aeth_draw(rp, grab->x + size_w, grab->y + size_h);
+    aeth_draw(rp, grab->x, grab->y + size_h);
+    aeth_draw(rp, grab->x, grab->y);
+    out_flush(&out, shadow, grab->x, grab->y, size_w + 1, size_h + 1);
+}
+
+/* ------------------------------------------------------------------ main */
+
+static void on_signal(int s)
+{
+    if (s == SIGUSR1)
+        resumed = 1;
+    else
+        quit = 1;
+}
+
+static int vt_fd = -1;
+
+static void vt_graphics(int on)
+{
+    if (vt_fd < 0)
+        vt_fd = open("/dev/tty0", O_RDWR | O_CLOEXEC);
+    if (vt_fd < 0)
+        return;
+    ioctl(vt_fd, KDSETMODE, on ? KD_GRAPHICS : KD_TEXT);
+    /* the kernel console stops taking keys: they come to us through evdev */
+    ioctl(vt_fd, KDSKBMODE, on ? K_OFF : K_UNICODE);
+}
+
+int main(int argc, char **argv)
+{
+    const char *spec = argc > 1 ? argv[1] : getenv("AETHER_DISPLAY");
+    struct sigaction sa = { 0 };
+
+    sa.sa_handler = on_signal;
+    sigaction(SIGUSR1, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    signal(SIGPIPE, SIG_IGN);
+
+    font = aeth_default_font();
+    if (!font)
+    {
+        fprintf(stderr, "aether-display: brak czcionki FONTS:default.psf\n");
+        return 1;
+    }
+    if (out_open(&out, spec) < 0)
+    {
+        fprintf(stderr, "aether-display: nie mogę otworzyć ekranu (%s)\n", spec ? spec : "drm, fbdev");
+        return 1;
+    }
+    testing = !strcmp(out.name, "mem") || getenv("AETHER_DISPLAY_TEST");
+    if (strcmp(out.name, "mem"))
+        vt_graphics(1);
+    shadow = calloc((size_t)out.width * out.height, 4);
+    aeth_init_rastport(&srp, shadow, out.width, out.height, out.width);
+    srp.font = font;
+    bar_h = font->height + 4;
+    for (int i = 0; i < MAXCLIENTS; i++)
+        clients[i].fd = -1;
+
+    if (out.hw_cursor)
+    {
+        uint32_t img[ARROW_W * ARROW_H];
+        for (int y = 0; y < ARROW_H; y++)
+            for (int x = 0; x < ARROW_W; x++)
+                img[y * ARROW_W + x] = arrow_px(arrow[y][x]);
+        out_cursor_image(&out, img, ARROW_W, ARROW_H, 0, 0);
+    }
+    px = out.width / 2;
+    py = out.height / 2;
+    out_cursor_move(&out, px, py);
+
+    /* the socket programs connect to */
+    struct sockaddr_un a = { .sun_family = AF_UNIX };
+    mkdir(aeth_rundir(), 0755);
+    snprintf(a.sun_path, sizeof(a.sun_path), "%s/display", aeth_rundir());
+    unlink(a.sun_path);
+    listen_fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (listen_fd < 0 || bind(listen_fd, (struct sockaddr *)&a, sizeof(a)) < 0 || listen(listen_fd, 16) < 0)
+    {
+        fprintf(stderr, "aether-display: %s: %s\n", a.sun_path, strerror(errno));
+        return 1;
+    }
+    chmod(a.sun_path, 0666);
+
+    in_open();
+    damage(0, 0, out.width, out.height);
+    compose();
+    fprintf(stderr, "aether-display: %s %dx%d, czcionka %dx%d\n", out.name, out.width, out.height, font->width, font->height);
+
+    int rescan = 0;
+    while (!quit)
+    {
+        struct pollfd pfd[1 + MAXCLIENTS + 32];
+        int kind[1 + MAXCLIENTS + 32], idx[1 + MAXCLIENTS + 32];
+        int n = 0;
+        pfd[n].fd = listen_fd; pfd[n].events = POLLIN; kind[n] = 0; idx[n++] = 0;
+        for (int i = 0; i < MAXCLIENTS; i++)
+            if (clients[i].fd >= 0)
+            {
+                pfd[n].fd = clients[i].fd; pfd[n].events = POLLIN; kind[n] = 1; idx[n++] = i;
+            }
+        int infd[32], ni = in_fds(infd, 32);
+        for (int i = 0; i < ni; i++)
+        {
+            pfd[n].fd = infd[i]; pfd[n].events = POLLIN; kind[n] = 2; idx[n++] = i;
+        }
+        int r = poll(pfd, (nfds_t)n, 2000);
+        if (r < 0 && errno != EINTR)
+            break;
+        if (resumed)
+        {
+            resumed = 0;
+            out_resume(&out);
+            damage(0, 0, out.width, out.height);
+        }
+        if (r == 0 && ++rescan % 2 == 0)
+            in_rescan();          /* a USB mouse plugged in later */
+        for (int i = 0; i < n && r > 0; i++)
+        {
+            if (!pfd[i].revents)
+                continue;
+            if (kind[i] == 0)
+            {
+                int c = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC | SOCK_NONBLOCK);
+                int slot;
+                for (slot = 0; c >= 0 && slot < MAXCLIENTS && clients[slot].fd >= 0; slot++)
+                    ;
+                if (c >= 0 && slot < MAXCLIENTS)
+                    clients[slot].fd = c;
+                else if (c >= 0)
+                    close(c);
+            }
+            else if (kind[i] == 1)
+                client_msg(idx[i]);
+            else
+            {
+                struct input_event_out ev[128];
+                int k = in_read(pfd[i].fd, ev, 128);
+                for (int j = 0; j < k; j++)
+                {
+                    if (ev[j].type == IN_MOTION)
+                        pointer_to(px + ev[j].dx, py + ev[j].dy);
+                    else if (ev[j].type == IN_BUTTON)
+                        button(ev[j].code, ev[j].down);
+                    else if (ev[j].type == IN_KEY)
+                        key(ev[j].code, ev[j].down, ev[j].qual, ev[j].text);
+                }
+            }
+        }
+        compose();
+        draw_overlay();
+    }
+    vt_graphics(0);
+    out_close(&out);
+    unlink(a.sun_path);
+    return 0;
+}
