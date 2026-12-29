@@ -10,6 +10,8 @@
 #define _GNU_SOURCE
 #include <aether/dos.h>
 #include <aether/filetype.h>
+#include <aether/iconimage.h>
+#include <aether/appimage.h>
 #include <aether/gadtools.h>
 #include <aether/intuition.h>
 
@@ -48,6 +50,7 @@ struct icon
     time_t mtime;
     mode_t mode;
     struct aeth_filetype ft;   /* what the file is: its icon and default tool */
+    const struct aeth_iconimg *pic;   /* a true-colour picture (DualPNG .info, AppImage), else drawn */
 };
 
 struct wbwin
@@ -69,6 +72,55 @@ static int ino = -1;
 static int sw, sh;
 static uint32_t last_s, last_m;
 static struct icon *last_icon;
+
+/* ------------------------------------------------------------------ pictures
+ * True-colour icons, two images each (normal, selected): NAME.info as DualPNG, else an AppImage's
+ * own picture. Kept by path, size and time, so a refresh decodes nothing again. */
+
+struct piccache
+{
+    char path[AETHER_PATH_MAX];
+    time_t mtime, info_mtime;
+    off_t size;
+    int ok;
+    struct aeth_iconimg img;
+};
+static struct piccache *pics;
+static int npics;
+
+static const struct aeth_iconimg *picture_for(const char *path, const char *info, const struct stat *st, int appimage)
+{
+    struct stat ist;
+    int has_info = stat(info, &ist) == 0 && ist.st_size > 8;
+    if (!has_info && !appimage)
+        return NULL;
+    time_t im = has_info ? ist.st_mtime : 0;
+    for (int i = 0; i < npics; i++)
+        if (!strcmp(pics[i].path, path))
+        {
+            if (pics[i].mtime == st->st_mtime && pics[i].size == st->st_size && pics[i].info_mtime == im)
+                return pics[i].ok ? &pics[i].img : NULL;
+            aeth_icon_free(&pics[i].img);
+            pics[i] = pics[--npics];
+            break;
+        }
+    if (npics % 64 == 0)
+    {
+        struct piccache *n = realloc(pics, (size_t)(npics + 64) * sizeof(*pics));
+        if (!n)
+            return NULL;
+        pics = n;
+    }
+    struct piccache *c = &pics[npics++];
+    memset(c, 0, sizeof(*c));
+    snprintf(c->path, sizeof(c->path), "%s", path);
+    c->mtime = st->st_mtime;
+    c->size = st->st_size;
+    c->info_mtime = im;
+    c->ok = (has_info && aeth_icon_from_info(info, ICON_W, ICON_H, &c->img) == 0) ||
+            (appimage && aeth_icon_from_appimage(path, ICON_W, ICON_H, &c->img) == 0);
+    return c->ok ? &c->img : NULL;
+}
 
 /* ------------------------------------------------------------------ menus */
 
@@ -438,19 +490,19 @@ static void scan(struct wbwin *ww)
             aeth_filetype(p, &ft);
             /* programs that run here: Linux programs with the execute bit; Amiga hunks are projects
              * (for the 68k emulator later) */
+            int appimage = !strcmp(ft.name, "appimage");
             int kind = S_ISDIR(st.st_mode) ? I_DRAWER :
+                       appimage ? I_TOOL :
                        ((st.st_mode & 0111) && (ft.group == FTG_PROGRAM || ft.group == FTG_SCRIPT) && strcmp(ft.name, "hunk")) ? I_TOOL :
                        I_PROJECT;
-            if (!ww->show_all)
-            {
-                /* only icons: those with NAME.info, and drawers */
-                char info[AETHER_PATH_MAX + 8];
-                snprintf(info, sizeof(info), "%s.info", p);
-                if (kind != I_DRAWER && access(info, F_OK))
-                    continue;
-            }
+            char info[AETHER_PATH_MAX + 8];
+            snprintf(info, sizeof(info), "%s.info", p);
+            /* only icons: those with NAME.info, drawers, and AppImages (they bring their own picture) */
+            if (!ww->show_all && kind != I_DRAWER && !appimage && access(info, F_OK))
+                continue;
             add_icon(ww, e->d_name, p, kind);
             ww->icons[ww->n - 1].ft = ft;
+            ww->icons[ww->n - 1].pic = picture_for(p, info, &st, appimage);
         }
         if (d)
             closedir(d);
@@ -534,12 +586,17 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
         return;
     }
     int ix = ic->x + (CELL_W - ICON_W) / 2;
-    if (ic->kind == I_PROJECT)
-        draw_project(rp, ic->ft.group, ix, y);
+    if (ic->pic)
+        aeth_icon_draw(rp, ic->pic, ic->selected, ix, y);   /* the second image when selected */
     else
-        draw_image(rp, ic->kind, ix, y);
-    if (ic->selected)
-        complement(rp, ix, y, ix + ICON_W - 1, y + ICON_H - 1);
+    {
+        if (ic->kind == I_PROJECT)
+            draw_project(rp, ic->ft.group, ix, y);
+        else
+            draw_image(rp, ic->kind, ix, y);
+        if (ic->selected)
+            complement(rp, ix, y, ix + ICON_W - 1, y + ICON_H - 1);
+    }
     char label[300];
     fit_label(ic->name, CELL_W - 6, label, sizeof(label));
     int tw = aeth_text_length(font, label, -1);
@@ -758,6 +815,14 @@ static void open_icon(struct wbwin *ww, struct icon *ic)
             new_shell(ww->host, ic->name);
             break;
         }
+        /* a program with a tool of its own type (AppImage: C:RunLinux, in the Linux base) */
+        char tool[AETHER_PATH_MAX];
+        if (ic->ft.tool[0] && sys_path(ic->ft.tool, tool, sizeof(tool)) == 0)
+        {
+            char *targv[] = { tool, ic->host, NULL };
+            spawn(ww->host, targv);
+            break;
+        }
         char *argv[] = { ic->host, NULL };
         spawn(ww->host, argv);
         break;
@@ -850,6 +915,16 @@ static void info(struct wbwin *ww, struct icon *ic)
         snprintf(msg, sizeof(msg), "Nazwa:    %s\nTyp:      %s\nRozmiar:  %lld bajtów\nZmieniony: %s %s\nOchrona:  %s%s%s",
                  ic->name, ic->kind == I_DRAWER ? "Szuflada" : ic->ft.desc[0] ? ic->ft.desc : "Plik",
                  (long long)ic->size, date, tm, prot, ic->ft.tool[0] ? "\nNarzędzie: " : "", ic->ft.tool);
+    if (!strcmp(ic->ft.name, "appimage"))
+    {
+        /* what the AppImage says it is (its .desktop file) */
+        char name[128], comment[256];
+        if (aeth_appimage_desktop(ic->host, name, sizeof(name), comment, sizeof(comment)) == 0 && name[0])
+        {
+            size_t l = strlen(msg);
+            snprintf(msg + l, sizeof(msg) - l, "\nProgram:  %s%s%s", name, comment[0] ? "\nOpis:     " : "", comment);
+        }
+    }
     ag_easy_request("Informacje", msg, "OK");
     (void)ww;
 }
@@ -1105,12 +1180,17 @@ static void start_drag(struct icon *ic)
     for (int i = 0; i < ICON_W * ICON_H; i++)
         px[i] = key;
     aeth_init_rastport(&rp, px, ICON_W, ICON_H, ICON_W);
-    if (ic->kind == I_PROJECT)
-        draw_project(&rp, ic->ft.group, 0, 0);
+    if (ic->pic)
+        memcpy(px, ic->pic->img[1], sizeof(px));          /* already ARGB: the selected image */
     else
-        draw_image(&rp, ic->kind, 0, 0);
-    for (int i = 0; i < ICON_W * ICON_H; i++)
-        px[i] = px[i] == key ? 0 : (0xFF000000u | px[i]);
+    {
+        if (ic->kind == I_PROJECT)
+            draw_project(&rp, ic->ft.group, 0, 0);
+        else
+            draw_image(&rp, ic->kind, 0, 0);
+        for (int i = 0; i < ICON_W * ICON_H; i++)
+            px[i] = px[i] == key ? 0 : (0xFF000000u | px[i]);
+    }
     int hx = drag.offx - (CELL_W - ICON_W) / 2, hy = drag.offy;
     if (hx < 0) hx = 0;
     if (hx >= ICON_W) hx = ICON_W - 1;

@@ -87,6 +87,7 @@ static const char *builtin =
     "type=ttf desc=\"Czcionka TrueType\" group=font ext=ttf magic=0:00010000|0:74727565\n"
     "type=otf desc=\"Czcionka OpenType\" group=font ext=otf magic=0:4f54544f\n"
     "type=psf desc=\"Czcionka PSF\" group=font ext=psf magic=0:3604|0:72b54a86\n"
+    "type=appimage desc=\"Program Linuksa (AppImage)\" group=program ext=appimage magic=8:414902|8:414901 tool=C:RunLinux\n"
     "type=elf desc=\"Program\" group=program magic=0:7f454c46\n"
     "type=hunk desc=\"Program Amigi (68k)\" group=program magic=0:000003f3\n"
     "type=exe desc=\"Program Windows\" group=program ext=exe,com,dll magic=0:4d5a\n"
