@@ -44,8 +44,8 @@ int main(int argc, char **argv)
     shot(argv[2], "1-tlo");
     struct AFont *f = aeth_screen_font();
     int bar = f->height + 4;
-    /* the first volume (System): top right */
-    int ix = 960 - 100 - 8 + 50, iy = bar + 8 + 18;
+    /* the first volume (System): top left, as 3.2 places them */
+    int ix = 8 + 50, iy = bar + 8 + 18;
     click(ix, iy);
     usleep(50000);
     click(ix, iy);
@@ -86,8 +86,8 @@ int main(int argc, char **argv)
         click(ix, ram_y);
         usleep(500000);
         shot(argv[2], "7-ram");
-        /* the drawer: the second cascade place (48, bar+36); its first icon */
-        int sx = 48 + 4 + 8 + 2 * 100 + 50, sy = bar + 36 + f->height + 6 + 6 + 18;
+        /* the drawer: right of the volume column (128, bar+12); its third icon */
+        int sx = 128 + 4 + 8 + 2 * 100 + 50, sy = bar + 12 + f->height + 6 + 6 + 18;
         int tx = ix, ty = bar + 8 + ch + 18;          /* the Work icon */
         mouse(sx, sy, 0);
         mouse(sx, sy, 1);

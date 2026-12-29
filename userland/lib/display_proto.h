@@ -46,7 +46,7 @@ struct dmsg
     int32_t  win;
     int32_t  a, b, c, d;
     uint32_t e, f;
-    char     text[128];
+    char     text[256];
 };
 
 #endif

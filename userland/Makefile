@@ -58,7 +58,7 @@ $(BUILD)/init/aether-init: init/aether-init.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -std=gnu11 $< -o $@ $(BUILD)/libaether.a -ldl $(LDFLAGS)
 
-$(BUILD)/%.o: %.c $(wildcard include/aether/*.h)
+$(BUILD)/%.o: %.c $(wildcard include/aether/*.h) lib/display_proto.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 

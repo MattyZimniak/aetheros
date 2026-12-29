@@ -430,12 +430,12 @@ static void layout(struct wbwin *ww)
     }
     if (ww->backdrop)
     {
-        /* volumes in a column at the right, from the top, as Workbench places them */
+        /* volumes in a column at the left, from the top, as Workbench places them */
         int col = 0, row = 0, rows = (ww->w->Height - 8) / cell_h(ww);
         if (rows < 1) rows = 1;
         for (int i = 0; i < ww->n; i++)
         {
-            ww->icons[i].x = W - (col + 1) * ww->cw - 8;
+            ww->icons[i].x = 8 + col * ww->cw;
             ww->icons[i].y = 8 + row * cell_h(ww);
             if (++row >= rows) { row = 0; col++; }
         }
@@ -728,34 +728,158 @@ static void redraw(struct wbwin *ww)
 }
 
 /* the screen title: free memory, as Workbench shows it */
+static int sys_path(const char *apath, char *host, size_t len);
+
+/* a number with its digits grouped by threes, as locale.library prints it (Polish: spaces) */
+static void grouped(unsigned long long v, char *out, size_t len)
+{
+    char d[32];
+    snprintf(d, sizeof(d), "%llu", v);
+    size_t n = strlen(d), o = 0;
+    for (size_t i = 0; i < n && o + 2 < len; i++)
+    {
+        if (i && (n - i) % 3 == 0)
+            out[o++] = ' ';
+        out[o++] = d[i];
+    }
+    out[o] = 0;
+}
+
+/* the Workbench screen's title, as 3.2 writes it: the release and the free memory in bytes */
 static void screen_title(void)
 {
-    char t[128];
-    long mb = -1;
+    static char release[64];
+    if (!release[0])
+    {
+        char host[AETHER_PATH_MAX];
+        FILE *v = sys_path("S:Version", host, sizeof(host)) == 0 ? fopen(host, "r") : NULL;
+        char line[64] = "";
+        if (v && fgets(line, sizeof(line), v))
+            line[strcspn(line, "\r\n")] = 0;
+        if (v)
+            fclose(v);
+        const char *ver = strrchr(line, ' ');
+        snprintf(release, sizeof(release), "AetherOS Workbench Release %s", ver ? ver + 1 : "0.1");
+    }
+    char t[300], mem[40];
+    unsigned long long kb = 0;
     FILE *f = fopen("/proc/meminfo", "r");
-    char line[128];
+    char line[256];
     while (f && fgets(line, sizeof(line), f))
         if (!strncmp(line, "MemAvailable:", 13))
-            mb = atol(line + 13) / 1024;
+            kb = strtoull(line + 13, NULL, 10);
     if (f)
         fclose(f);
-    char clock[32];
+    grouped(kb * 1024, mem, sizeof(mem));
+    /* the processor, short ("i5-8350U"), and its cores */
+    static char cpu[64];
+    static int cores;
+    if (!cpu[0])
+    {
+        f = fopen("/proc/cpuinfo", "r");
+        while (f && fgets(line, sizeof(line), f))
+        {
+            if (!strncmp(line, "processor", 9))
+                cores++;
+            else if (!cpu[0] && !strncmp(line, "model name", 10))
+            {
+                char *v = strchr(line, ':');
+                v = v ? v + 2 : line;
+                v[strcspn(v, "\n")] = 0;
+                /* drop the maker's words: "Intel(R) Core(TM) i5-8350U CPU @ 1.70GHz" → "i5-8350U" */
+                char *at = strstr(v, " @");
+                if (at) *at = 0;
+                static const char *noise[] = { "Intel(R) ", "Core(TM) ", "AMD ", " CPU", " Processor", "(R)", "(TM)" };
+                for (size_t k = 0; k < sizeof(noise) / sizeof(noise[0]); k++)
+                {
+                    char *n;
+                    while ((n = strstr(v, noise[k])))
+                        memmove(n, n + strlen(noise[k]), strlen(n + strlen(noise[k])) + 1);
+                }
+                snprintf(cpu, sizeof(cpu), "%s", v);
+            }
+        }
+        if (f)
+            fclose(f);
+        if (!cpu[0])
+            snprintf(cpu, sizeof(cpu), "x86-64");
+    }
+    /* active programs: the processes of users (not the kernel's threads) */
+    int progs = 0;
+    DIR *pd = opendir("/proc");
+    struct dirent *pe;
+    while (pd && (pe = readdir(pd)))
+    {
+        if (pe->d_name[0] < '1' || pe->d_name[0] > '9')
+            continue;
+        char cl[64];
+        snprintf(cl, sizeof(cl), "/proc/%s/cmdline", pe->d_name);
+        FILE *c = fopen(cl, "r");
+        if (c)
+        {
+            progs += fgetc(c) != EOF;
+            fclose(c);
+        }
+    }
+    if (pd)
+        closedir(pd);
+    /* the date as AmigaDOS writes it, with the day's name: "Wtorek 29-Gru-26 19:13:05" */
+    static const char *days[] = { "Niedziela", "Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota" };
+    static const char *mons[] = { "Sty", "Lut", "Mar", "Kwi", "Maj", "Cze", "Lip", "Sie", "Wrz", "Paź", "Lis", "Gru" };
     time_t now = time(NULL);
     struct tm tm;
     localtime_r(&now, &tm);
-    strftime(clock, sizeof(clock), "%H:%M", &tm);
-    if (mb >= 0)
-        snprintf(t, sizeof(t), "AetherOS Workbench    %s    %ld MB wolnej pamięci", clock, mb);
-    else
-        snprintf(t, sizeof(t), "AetherOS Workbench    %s", clock);
+    snprintf(t, sizeof(t), "%s   %s wolnej pamięci   CPU %s ×%d   %d aktywnych programów   %s %02d-%s-%02d %02d:%02d:%02d",
+             release, mem, cpu, cores, progs, days[tm.tm_wday], tm.tm_mday, mons[tm.tm_mon], tm.tm_year % 100,
+             tm.tm_hour, tm.tm_min, tm.tm_sec);
     /* only when it changed: the display redraws the bar for each */
-    static char last[128];
+    static char last[300];
     if (!strcmp(t, last))
         return;
     snprintf(last, sizeof(last), "%s", t);
     for (int i = 0; i < MAXWIN; i++)
         if (wins[i])
             aeth_set_screen_title(wins[i]->w, t);
+}
+
+/* a volume's window shows how full it is: "Work  9% pełny, 983,2 MB wolne, 101,2 MB zajęte" */
+static void size_text(unsigned long long b, char *out, size_t len)
+{
+    const char *u[] = { "B", "KB", "MB", "GB", "TB" };
+    double v = (double)b;
+    int i = 0;
+    while (v >= 1024 && i < 4)
+    {
+        v /= 1024;
+        i++;
+    }
+    snprintf(out, len, "%.1f %s", v, u[i]);
+    char *dot = strchr(out, '.');
+    if (dot)
+        *dot = ',';
+}
+
+static void window_title(struct wbwin *ww)
+{
+    if (ww->backdrop)
+        return;
+    size_t l = strlen(ww->apath);
+    char t[300];
+    struct statvfs v;
+    if (l && ww->apath[l - 1] == ':' && statvfs(ww->host, &v) == 0 && v.f_blocks)
+    {
+        unsigned long long total = (unsigned long long)v.f_blocks * v.f_frsize;
+        unsigned long long avail = (unsigned long long)v.f_bavail * v.f_frsize;
+        unsigned long long used = total - (unsigned long long)v.f_bfree * v.f_frsize;
+        char fr[32], us[32];
+        size_text(avail, fr, sizeof(fr));
+        size_text(used, us, sizeof(us));
+        snprintf(t, sizeof(t), "%.*s  %llu%% pełny, %s wolne, %s zajęte", (int)(l - 1), ww->apath,
+                 total ? used * 100 / total : 0, fr, us);
+    }
+    else
+        snprintf(t, sizeof(t), "%s", ww->apath);
+    aeth_set_window_title(ww->w, t);
 }
 
 /* ------------------------------------------------------------------ windows */
@@ -802,7 +926,12 @@ static struct wbwin *open_drawer(const char *host, const char *apath)
     ww->show_all = 1;
     ww->wd = -1;
     /* the window as its icon remembers it: place, size, Show and View (DrawerData) */
-    int wx = -1, wy = -1, wwid = 5 * CELL_W + 16, whei = 2 * cell_h(ww) + 24;
+    /* without a remembered place: right of the volume column, cascading */
+    int open_n = 0;
+    for (int i = 0; i < MAXWIN; i++)
+        open_n += wins[i] && !wins[i]->backdrop;
+    int wx = CELL_W + 28 + (open_n % 8) * 24, wy = font->height + 4 + 12 + (open_n % 8) * 24;
+    int wwid = 5 * CELL_W + 16, whei = 2 * cell_h(ww) + 24;
     struct aeth_diskobject dob;
     char info[AETHER_PATH_MAX + 16];
     drawer_info(host, apath, info, sizeof(info));
@@ -835,6 +964,7 @@ static struct wbwin *open_drawer(const char *host, const char *apath)
     if (ino >= 0)
         ww->wd = inotify_add_watch(ino, host, IN_CREATE | IN_DELETE | IN_MOVED_FROM | IN_MOVED_TO | IN_ATTRIB | IN_CLOSE_WRITE);
     scan(ww);
+    window_title(ww);
     redraw(ww);
     screen_title();
     return ww;
@@ -1744,7 +1874,7 @@ int main(int argc, char **argv)
     while (!quit)
     {
         struct pollfd p[2] = { { aeth_intuition_fd(), POLLIN, 0 }, { ino, POLLIN, 0 } };
-        int r = poll(p, ino >= 0 ? 2 : 1, 2000);
+        int r = poll(p, ino >= 0 ? 2 : 1, 1000);   /* the clock in the screen title ticks every second */
         if (r == 0)
             screen_title();
         (void)ticks;

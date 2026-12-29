@@ -48,14 +48,14 @@ struct win
     int       x, y;                 /* outer top-left */
     int       iw, ih;               /* inside */
     uint32_t  flags, idcmp;
-    char      title[128];
+    char      title[256];
     int       memfd;
     uint32_t *buf;
     size_t    size;
     int       zx, zy, ziw, zih;     /* the other size for the zoom gadget */
     int       zoomed;
     struct menustrip *menu;         /* shown in the screen bar while the menu button is held */
-    char      stitle[128];          /* the screen title while this window is active */
+    char      stitle[256];          /* the screen title while this window is active */
 };
 
 static struct output out;
@@ -235,7 +235,7 @@ static void draw_screen_bar(void)
     rp->jam2 = 0;
     aeth_move(rp, 6, (bar_h - font->height) / 2 + font->baseline);
     /* the active window's screen title; a window without one keeps the last one shown */
-    static char last[128] = SCREEN_TITLE;
+    static char last[256] = SCREEN_TITLE;
     if (active && active->stitle[0])
         snprintf(last, sizeof(last), "%s", active->stitle);
     aeth_text(rp, last, -1);
