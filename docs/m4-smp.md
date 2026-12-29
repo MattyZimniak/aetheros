@@ -43,3 +43,17 @@ nie korzysta. Dzięki temu dane każdego CPU mogą działać w AROS hosted tak s
 | Sterowniki hosted (unixio, linuxfb, linuxinput, ALSA) zakładają jeden wątek | wszystkie przerwania i wywołania hosta przez hostlib tylko na CPU 0 do M4.4 |
 | Sygnał przychodzi do złego wątku | każdy wątek blokuje wszystkie sygnały poza swoimi; zegar `SIGEV_THREAD_ID` |
 | Wyścigi i zakleszczenia wychodzą losowo | każdy etap osobno, test obciążeniowy, wyłącznik w Kickstarcie (`aetheros.cpus=1`) |
+
+## Stan M4.1 (29.12.2026)
+
+- `--enable-target-variant=smp` działa dla `linux-x86_64` (configure.in i configure): osobny katalog
+  `build-smp`, ten sam kompilator co `build-hosted` (`--with-aros-toolchain-install`).
+- Dane każdego rdzenia: `arch/all-unix/kernel/tls.h` — blok wskazywany przez bazę GS wątku
+  (`arch_prctl(ARCH_SET_GS)` zwykłym `syscall`, bez libc), każde pole jedną instrukcją `%gs:`.
+- `arch/all-unix/exec/exec_platform.h`: blok SMP (blokady wirujące jądra, flagi planisty, ThisTask w TLS).
+  Exec w trybie SMP kompiluje się w całości; brakuje funkcji jądra: `core_SysCallReschedTask`,
+  `core_SysCallRemSwitch`, `core_DoCallIPI`, `core_CancelCallIPIs`.
+- Odkrycie: ogólny planista `rom/kernel/kernel_scheduler.c` nie ma trybu SMP, a exec SMP potrzebuje go
+  nawet na 1 rdzeniu. Przeniesienie planisty (z aarch64-native, ten sam interfejs co exec) wchodzi więc
+  do M4.1, nie M4.3. „Wyłączenie przerwań” w nim = blokada sygnałów hosta.
+- Zwykła budowa (bez SMP) daje jądro identyczne bit w bit jak przed M4.

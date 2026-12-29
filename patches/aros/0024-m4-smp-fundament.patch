@@ -1,0 +1,321 @@
+From db909239b9b8af34e97106ef4042a24c002f58bd Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 13:51:49 +0100
+Subject: [PATCH] AetherOS M4.1 (w toku): wariant smp dla linux-x86_64, dane
+ rdzenia przez %gs, exec SMP sie kompiluje
+
+---
+ arch/all-unix/exec/exec_platform.h | 85 +++++++++++++++++++++++++++
+ arch/all-unix/kernel/kernel.c      |  2 +-
+ arch/all-unix/kernel/kernel_ipi.h  | 41 +++++++++++++
+ arch/all-unix/kernel/tls.h         | 93 ++++++++++++++++++++++++++++++
+ configure                          |  6 ++
+ configure.in                       |  6 ++
+ 6 files changed, 232 insertions(+), 1 deletion(-)
+ create mode 100644 arch/all-unix/kernel/kernel_ipi.h
+ create mode 100644 arch/all-unix/kernel/tls.h
+
+diff --git a/arch/all-unix/exec/exec_platform.h b/arch/all-unix/exec/exec_platform.h
+index ad136ad2..eb80effb 100644
+--- a/arch/all-unix/exec/exec_platform.h
++++ b/arch/all-unix/exec/exec_platform.h
+@@ -1,6 +1,8 @@
+ #ifndef __EXEC_PLATFORM_H
+ #define __EXEC_PLATFORM_H
+ 
++#include <aros/config.h>
++
+ #if defined(_WANT_UCONTEXT) && defined(_HAVE_CONFIG_H)
+ #include <aros/host-conf.h>
+ #endif
+@@ -67,6 +69,87 @@ struct Exec_PlatformData
+ #define HostLibBase PD(SysBase).HostLibBase
+ #endif
+ 
++#if defined(__AROSEXEC_SMP__)
++/*
++ * AetherOS M4: SMP build of hosted exec (x86_64). The per-CPU state lives in
++ * the block the GS base of each CPU thread points at (kernel/tls.h); every
++ * macro below is one %gs-relative instruction.
++ */
++#include <aros/types/spinlock_s.h>
++#include <utility/hooks.h>
++#include "tls.h"
++
++extern void Kernel_49_KrnSpinInit(spinlock_t *, void *);
++extern spinlock_t *Kernel_52_KrnSpinLock(spinlock_t *, struct Hook *, ULONG, void *);
++extern void Kernel_53_KrnSpinUnLock(spinlock_t *, void *);
++#define EXEC_SPINLOCK_INIT(a)           Kernel_49_KrnSpinInit((a), NULL)
++#define EXEC_SPINLOCK_LOCK(a,b,c)       Kernel_52_KrnSpinLock((a), (b), (c), NULL)
++#define EXEC_SPINLOCK_UNLOCK(a)         Kernel_53_KrnSpinUnLock((a), NULL)
++
++/* x86 does not reorder stores; keeping the compiler from doing it is enough */
++#define EXEC_MEMORY_BARRIER()           asm volatile("" ::: "memory")
++
++/* special flag to get the scheduling code to unspin tasks */
++#define TS_UNSPIN 0x10
++
++extern struct Hook Exec_TaskSpinLockFailHook;
++
++/* the run lists are changed by the kernel (kernel/kernel_scheduler_smp.c) */
++extern void core_SysCallReschedTask(struct Task *, ULONG);
++#define krnSysCallReschedTask(task, state) core_SysCallReschedTask((task), (state))
++#define EXEC_REMTASK_NEEDSSWITCH
++extern void core_SysCallRemSwitch(void);
++#define krnSysCallSwitch()              core_SysCallRemSwitch()
++
++#define IDNESTCOUNT_INC                 TLS_INC_B(IDNestCnt)
++#define IDNESTCOUNT_DEC                 TLS_DEC_B(IDNestCnt)
++#define TDNESTCOUNT_INC                 TLS_INC_B(TDNestCnt)
++#define TDNESTCOUNT_DEC                 TLS_DEC_B(TDNestCnt)
++#define EXEC_BLOCK_DISPATCH_INC         TLS_INC_B(TDNestCnt)
++#define EXEC_BLOCK_DISPATCH_DEC         TLS_DEC_B(TDNestCnt)
++#define FLAG_SCHEDQUANTUM_CLEAR         TLS_LOCK_AND_L(ScheduleFlags, ~TLSSF_Quantum)
++#define FLAG_SCHEDQUANTUM_SET           TLS_LOCK_OR_L(ScheduleFlags, TLSSF_Quantum)
++#define FLAG_SCHEDSWITCH_CLEAR          TLS_LOCK_AND_L(ScheduleFlags, ~TLSSF_Switch)
++#define FLAG_SCHEDSWITCH_SET            TLS_LOCK_OR_L(ScheduleFlags, TLSSF_Switch)
++#define FLAG_SCHEDDISPATCH_CLEAR        TLS_LOCK_AND_L(ScheduleFlags, ~TLSSF_Dispatch)
++#define FLAG_SCHEDDISPATCH_SET          TLS_LOCK_OR_L(ScheduleFlags, TLSSF_Dispatch)
++#define FLAG_SCHEDPARK_CLEAR            TLS_LOCK_AND_L(ScheduleFlags, ~TLSSF_Park)
++#define FLAG_SCHEDPARK_SET              TLS_LOCK_OR_L(ScheduleFlags, TLSSF_Park)
++#define FLAG_SCHEDEVICT_CLEAR           TLS_LOCK_AND_L(ScheduleFlags, ~TLSSF_Evict)
++#define FLAG_SCHEDEVICT_SET             TLS_LOCK_OR_L(ScheduleFlags, TLSSF_Evict)
++#define SCHEDQUANTUM_SET(val)           TLS_SET(Quantum, (UWORD)(val))
++#define SCHEDQUANTUM_GET                TLS_GET(Quantum)
++#define SCHEDELAPSED_SET(val)           TLS_SET(Elapsed, (UWORD)(val))
++#define SCHEDELAPSED_GET                TLS_GET(Elapsed)
++#define IDNESTCOUNT_SET(val)            TLS_SET(IDNestCnt, (BYTE)(val))
++#define IDNESTCOUNT_GET                 ((LONG)TLS_GET(IDNestCnt))
++#define TDNESTCOUNT_SET(val)            TLS_SET(TDNestCnt, (BYTE)(val))
++#define TDNESTCOUNT_GET                 ((LONG)TLS_GET(TDNestCnt))
++#define FLAG_SCHEDQUANTUM_ISSET         ((BOOL)((TLS_GET(ScheduleFlags) & TLSSF_Quantum) != 0))
++#define FLAG_SCHEDSWITCH_ISSET          ((BOOL)((TLS_GET(ScheduleFlags) & TLSSF_Switch) != 0))
++#define FLAG_SCHEDDISPATCH_ISSET        ((BOOL)((TLS_GET(ScheduleFlags) & TLSSF_Dispatch) != 0))
++#define FLAG_SCHEDPARK_ISSET            ((BOOL)((TLS_GET(ScheduleFlags) & TLSSF_Park) != 0))
++#define FLAG_SCHEDEVICT_ISSET           ((BOOL)((TLS_GET(ScheduleFlags) & TLSSF_Evict) != 0))
++
++#define GET_THIS_TASK                   TLS_GET(ThisTask)
++#define SET_THIS_TASK(x) \
++    do { \
++        struct Task *__newtask = (x); \
++        EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock, NULL, SPINLOCK_MODE_WRITE); \
++        TLS_SET(ThisTask, __newtask); \
++        AddHead(&PrivExecBase(SysBase)->TaskRunning, (struct Node *)__newtask); \
++        EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock); \
++    } while (0)
++/* the same for a caller that holds TaskRunningSpinLock (core_Dispatch) */
++#define SET_THIS_TASK_LOCKED(x) \
++    do { \
++        struct Task *__newtask = (x); \
++        TLS_SET(ThisTask, __newtask); \
++        AddHead(&PrivExecBase(SysBase)->TaskRunning, (struct Node *)__newtask); \
++    } while (0)
++
++#else /* !__AROSEXEC_SMP__ */
++
+ #ifdef AROS_NO_ATOMIC_OPERATIONS
+ #define IDNESTCOUNT_INC                 SysBase->IDNestCnt++
+ #define IDNESTCOUNT_DEC                 SysBase->IDNestCnt--
+@@ -105,4 +188,6 @@ struct Exec_PlatformData
+ #define GET_THIS_TASK                   (SysBase->ThisTask)
+ #define SET_THIS_TASK(x)                (SysBase->ThisTask=(x))
+ 
++#endif /* !__AROSEXEC_SMP__ */
++
+ #endif /* __EXEC_PLATFORM_H */
+diff --git a/arch/all-unix/kernel/kernel.c b/arch/all-unix/kernel/kernel.c
+index fc35afee..ddd728a0 100644
+--- a/arch/all-unix/kernel/kernel.c
++++ b/arch/all-unix/kernel/kernel.c
+@@ -66,7 +66,7 @@ static void core_TrapHandler(int sig, regs_t *regs)
+ #if defined(__x86_64__) && defined(AETHEROS_TRAP_BACKTRACE)
+     {
+         IPTR *fp = (IPTR *)FP(regs);
+-        struct Task *t = SysBase ? SysBase->ThisTask : NULL;
++        struct Task *t = SysBase ? GET_THIS_TASK : NULL;
+         bug("[KRN] task %p '%s' stack %p-%p, frames:", t, t ? t->tc_Node.ln_Name : "?", t ? t->tc_SPLower : NULL, t ? t->tc_SPUpper : NULL);
+         for (int i = 0; i < 24 && fp && ((IPTR)fp & 7) == 0 && t && (APTR)fp >= t->tc_SPLower && (APTR)fp < t->tc_SPUpper; i++)
+         {
+diff --git a/arch/all-unix/kernel/kernel_ipi.h b/arch/all-unix/kernel/kernel_ipi.h
+new file mode 100644
+index 00000000..15c967bc
+--- /dev/null
++++ b/arch/all-unix/kernel/kernel_ipi.h
+@@ -0,0 +1,41 @@
++#ifndef KERNEL_IPI_H_
++#define KERNEL_IPI_H_
++/*
++    Copyright � 2015, The AROS Development Team. All rights reserved.
++    $Id$
++*/
++
++/*
++ * Private kernel IPI message types. Bit flags, so the mailbox SET
++ * register's OR-coalescing cannot lose one. Source CPU in the top 4 bits.
++ */
++
++#define IPI_NOP                 0x000
++#define IPI_CAUSE               0x001
++#define IPI_DISPATCH            0x002
++#define IPI_SWITCH              0x004
++#define IPI_SCHEDULE            0x008
++#define IPI_CLI                 0x010
++#define IPI_STI                 0x020
++#define IPI_CALL_HOOK           0x040
++#define IPI_ADDTASK             0x080
++#define IPI_REMTASK             0x100
++#define IPI_REBOOT              0x200
++
++/* struct IPIHook, the pending words and the call queues are shared by all ports */
++#include <kernel_ipicall.h>
++
++extern void core_IPIInit(void);
++extern int core_DoCallIPI(struct Hook *hook, void *cpu_mask, int async,
++                          int nargs, IPTR *args, APTR _KB);
++
++/* Post msg to every core in the mask; a core that has it pending already is not interrupted again */
++extern void core_SendIPI(ULONG msg, uint32_t mask);
++
++/*
++ * Drop the queued calls for one hook and object (ih_Args[1]) and wait for
++ * one that is being run, so exec can free the object afterwards.
++ */
++extern void core_CancelCallIPIs(APTR hookEntry, IPTR matchArg);
++
++#endif
+diff --git a/arch/all-unix/kernel/tls.h b/arch/all-unix/kernel/tls.h
+new file mode 100644
+index 00000000..c696b03a
+--- /dev/null
++++ b/arch/all-unix/kernel/tls.h
+@@ -0,0 +1,93 @@
++#ifndef ASM_TLS_H
++#define ASM_TLS_H
++
++/*
++    AetherOS M4: per-CPU data of the hosted x86_64 kernel.
++    SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
++
++    Every CPU of hosted AROS is a Linux thread. Its block of per-CPU data is
++    pointed at by the GS base of that thread (arch_prctl(ARCH_SET_GS)); glibc
++    uses FS for its own TLS and leaves GS alone, and Linux keeps the GS base
++    across signals, which are hosted AROS's interrupts. As on the native pc
++    port every field is read and written with one %gs-relative instruction,
++    so an interrupt can never split the access between two CPUs.
++*/
++
++#include <aros/config.h>
++#include <exec/types.h>
++
++#if defined(__AROSEXEC_SMP__) && defined(__x86_64__)
++
++typedef struct tls
++{
++    struct ExecBase     *SysBase;
++    void                *KernelBase;    /* Base of kernel.resource              */
++    struct Task         *ThisTask;      /* Currently running task on this CPU   */
++    ULONG               ScheduleFlags;
++    BYTE                IDNestCnt;
++    BYTE                TDNestCnt;
++    UWORD               Quantum;
++    UWORD               Elapsed;
++    ULONG               CPUNumber;      /* 0 = the boot CPU (main thread)       */
++    struct tls          *Self;          /* address of this block, for C code    */
++} tls_t;
++
++#define TLSSF_Quantum   (1 << 0)
++#define TLSSF_Switch    (1 << 1)
++#define TLSSF_Dispatch  (1 << 2)
++#define TLSSF_Park      (1 << 3)        /* Wait() asks the next switch to park the task */
++#define TLSSF_Evict     (1 << 4)        /* the task this CPU ran last was evicted and may be freed */
++
++#define TLS_OFFSET(name) ((char *)&(((tls_t *)0)->name)-(char *)0)
++
++#define TLS_GET(name) \
++    ({ \
++        tls_t *__tls = (tls_t *)0; \
++        typeof(__tls -> name) __ret; \
++        switch (sizeof(__tls -> name)) { \
++case 1: asm volatile("movb %%gs:%P1,%0":"=q"(__ret):"n"(TLS_OFFSET(name)):"memory"); break; \
++case 2: asm volatile("movw %%gs:%P1,%0":"=r"(__ret):"n"(TLS_OFFSET(name)):"memory"); break; \
++case 4: asm volatile("movl %%gs:%P1,%0":"=r"(__ret):"n"(TLS_OFFSET(name)):"memory"); break; \
++case 8: asm volatile("movq %%gs:%P1,%0":"=r"(__ret):"n"(TLS_OFFSET(name)):"memory"); break; \
++        } \
++        __ret;  \
++    })
++
++#define TLS_SET(name, val) \
++    do { \
++        tls_t *__tls = (tls_t *)0; \
++        typeof(__tls -> name) __set = val; \
++        switch (sizeof(__tls -> name)) { \
++case 1: asm volatile("movb %0,%%gs:%P1"::"q"(__set),"n"(TLS_OFFSET(name)):"memory"); break; \
++case 2: asm volatile("movw %0,%%gs:%P1"::"r"(__set),"n"(TLS_OFFSET(name)):"memory"); break; \
++case 4: asm volatile("movl %0,%%gs:%P1"::"r"(__set),"n"(TLS_OFFSET(name)):"memory"); break; \
++case 8: asm volatile("movq %0,%%gs:%P1"::"r"(__set),"n"(TLS_OFFSET(name)):"memory"); break; \
++        } \
++    } while(0)
++
++/* fields only their own CPU touches: one instruction, no lock */
++#define TLS_INC_B(name) \
++    asm volatile("incb %%gs:%P0"::"n"(TLS_OFFSET(name)):"memory","cc")
++#define TLS_DEC_B(name) \
++    asm volatile("decb %%gs:%P0"::"n"(TLS_OFFSET(name)):"memory","cc")
++/* the schedule flags are also set by the CPU that runs the heartbeat */
++#define TLS_LOCK_OR_L(name, val) \
++    asm volatile("lock orl %0,%%gs:%P1"::"ir"(val),"n"(TLS_OFFSET(name)):"memory","cc")
++#define TLS_LOCK_AND_L(name, val) \
++    asm volatile("lock andl %0,%%gs:%P1"::"ir"(val),"n"(TLS_OFFSET(name)):"memory","cc")
++
++#define TLS_PTR_GET()   TLS_GET(Self)
++
++/* Point the GS base of the calling Linux thread at a block (kernel startup, CPU threads) */
++static inline long krnSetTLS(tls_t *tls)
++{
++    long ret;
++    tls->Self = tls;
++    /* arch_prctl(ARCH_SET_GS, tls): a plain system call, no libc needed */
++    asm volatile("syscall" : "=a"(ret) : "0"(158L), "D"(0x1001L), "S"(tls) : "rcx", "r11", "memory");
++    return ret;
++}
++
++#endif /* __AROSEXEC_SMP__ && __x86_64__ */
++
++#endif /* ASM_TLS_H */
+diff --git a/configure b/configure
+index fbdd7d44..d9bc447a 100755
+--- a/configure
++++ b/configure
+@@ -10982,6 +10982,12 @@ case "$target_os" in
+                 ;;
+         esac
+         case "$aros_target_variant" in
++            smp)
++                # AetherOS M4: exec and kernel built for several CPUs (x86_64 hosted)
++                if test "$aros_target_cpu" = "x86_64"; then
++                    ENABLE_EXECSMP="#define __AROSEXEC_SMP__"
++                fi
++                ;;
+             android)
+ 
+                                 if test "$android_ndk_arch" = ""; then
+diff --git a/configure.in b/configure.in
+index 98eba99d..18b9bad7 100644
+--- a/configure.in
++++ b/configure.in
+@@ -1614,6 +1614,12 @@ case "$target_os" in
+                 ;;
+         esac
+         case "$aros_target_variant" in
++            smp)
++                # AetherOS M4: exec and kernel built for several CPUs (x86_64 hosted)
++                if test "$aros_target_cpu" = "x86_64"; then
++                    ENABLE_EXECSMP="#define __AROSEXEC_SMP__"
++                fi
++                ;;
+             android)
+ 
+                 dnl Not all Linux CPUs are supported by Android
+-- 
+2.43.0
+
