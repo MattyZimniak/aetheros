@@ -15,7 +15,12 @@ TOP=$(cd "$(dirname "$0")/.." && pwd)
 TARGET=${TARGET:-qemu}
 OUT=${OUT:-$TOP/image-aether-$TARGET}
 VERSION=${VERSION:-0.1}
-SYS_MB=${SYS_MB:-256}
+# the Linux base (squashfs) goes into SYS:Linux; NOLINUX=1 leaves it out
+LINUXBASE=${LINUXBASE:-$(ls "$TOP"/image-linux/base-*.sqfs 2>/dev/null | sort | tail -1)}
+[ -n "${NOLINUX:-}" ] && LINUXBASE=
+LB_MB=0
+[ -n "$LINUXBASE" ] && LB_MB=$(( $(stat -c %s "$LINUXBASE") / 1048576 + 64 ))
+SYS_MB=${SYS_MB:-$((256 + LB_MB))}
 WORK_MB=${WORK_MB:-512}
 ESP_MB=128
 KVER=${KVER:-6.8.0-155-generic}
@@ -138,6 +143,16 @@ cp "$U"/Prefs/* "$S/Prefs/"
 cp "$U"/Tools/* "$S/Tools/" 2>/dev/null || true
 cp "$U"/Utilities/* "$S/Utilities/" 2>/dev/null || true
 for p in "$U"/System/* "$U"/Prefs/* "$U"/Tools/* "$U"/Utilities/*; do [ -f "$p" ] && copy_libs "$p" "$S/Libs"; done
+# Linux programs (N5): bubblewrap for C:RunLinux, Xwayland from the Linux base (SYS:System/Xwayland
+# is a link to RunLinux), the newest base from image-linux/ (scripts/build-linuxbase.sh) in SYS:Linux
+cp -L /usr/bin/bwrap "$S/System/bwrap"
+copy_libs /usr/bin/bwrap "$S/Libs"
+ln -sf ../C/RunLinux "$S/System/Xwayland"
+mkdir -p "$S/Linux"
+if [ -n "$LINUXBASE" ] && [ -f "$LINUXBASE" ]; then
+    cp "$LINUXBASE" "$S/Linux/"
+    [ -f "${LINUXBASE%.sqfs}.txt" ] && cp "${LINUXBASE%.sqfs}.txt" "$S/Linux/"
+fi
 # file types (DataTypes): the built-in list as an editable file
 mkdir -p "$S/Devs/DataTypes"
 "$U/C/WhatIs" DUMP > "$S/Devs/DataTypes/filetypes"

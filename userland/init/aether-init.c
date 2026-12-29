@@ -42,6 +42,7 @@
 
 #include <aether/dos.h>
 #include <aether/timeprefs.h>
+#include <aether/linuxbase.h>
 
 #define SYSMNT "/aether"                 /* volumes are mounted under it: /aether/SYS, /aether/Work */
 #define ESPMNT SYSMNT "/ESP"            /* EFI partition: Kickstart, logs, Wi-Fi networks; no volume */
@@ -291,6 +292,16 @@ static void mount_volumes(void)
     }
 }
 
+/* The Linux base for Linux programs (the .sqfs files in SYS:Linux): the chosen one at RUNDIR/linux */
+static void mount_linux_base(void)
+{
+    int rc = aeth_lb_mount_active();
+    if (rc == 0)
+        say("baza Linuksa: %s", aeth_lb_mountpoint());
+    else if (rc != -ENOENT)
+        say("baza Linuksa: nie mogę zamontować: %s", strerror(-rc));
+}
+
 /* Volumes and the standard assigns, as an Amiga sets them up at boot */
 static void amiga_devices(void)
 {
@@ -410,6 +421,7 @@ static void start_log(void)
 
 static void unmount_all(void)
 {
+    umount2(RUNDIR "/linux", MNT_DETACH);          /* the base's file is on SYS: */
     for (int i = nvols - 1; i >= 0; i--)
         umount2(vols[i].mnt, MNT_DETACH);
     umount2(SYSMNT "/RAM", MNT_DETACH);
@@ -1376,6 +1388,65 @@ static pid_t start_console_shell(void)
     return start_on_console(SYSMNT "/SYS/C/Shell", sh);
 }
 
+/*
+ * The initramfs is the kernel's rootfs, which pivot_root cannot move away from — and bubblewrap
+ * (C:RunLinux) needs pivot_root. So the first thing process 1 does is the usual switch_root: the
+ * system goes onto a tmpfs (the initramfs copy is freed by busybox) and init starts again from there.
+ */
+static void move_to_tmpfs(void)
+{
+    if (getenv("AETHER_TMPFS_ROOT"))
+        return;
+    if (mkdir("/.root", 0755) && errno != EEXIST)
+        return;
+    if (mount("tmpfs", "/.root", "tmpfs", 0, "mode=0755"))
+        return;
+    char *argv[64];
+    int n = 0;
+    argv[n++] = "/bin/busybox";
+    argv[n++] = "cp";
+    argv[n++] = "-a";
+    DIR *d = opendir("/");
+    struct dirent *e;
+    static char names[60][64];
+    while (d && (e = readdir(d)) && n < 60)
+    {
+        const char *x = e->d_name;
+        if (!strcmp(x, ".") || !strcmp(x, "..") || !strcmp(x, ".root") || !strcmp(x, "dev") || !strcmp(x, "proc") ||
+            !strcmp(x, "sys") || !strcmp(x, "run") || !strcmp(x, "tmp"))
+            continue;
+        snprintf(names[n], sizeof(names[n]), "/%s", x);
+        argv[n] = names[n];
+        n++;
+    }
+    if (d)
+        closedir(d);
+    argv[n++] = "/.root/";
+    argv[n] = NULL;
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    int st = 1;
+    if (pid < 0 || waitpid(pid, &st, 0) < 0 || st)
+    {
+        umount2("/.root", MNT_DETACH);
+        return;
+    }
+    static const char *dirs[] = { "dev", "proc", "sys", "run", "tmp" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+    {
+        char p[32];
+        snprintf(p, sizeof(p), "/.root/%s", dirs[i]);
+        mkdir(p, strcmp(dirs[i], "tmp") ? 0755 : 01777);
+    }
+    setenv("AETHER_TMPFS_ROOT", "1", 1);
+    execl("/bin/busybox", "switch_root", "/.root", "/init", (char *)NULL);
+    umount2("/.root", MNT_DETACH);     /* it did not go: carry on from the initramfs */
+}
+
 int main(int argc, char **argv)
 {
     struct sigaction sa;
@@ -1388,6 +1459,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "aether-init: to jest proces 1 AetherOS, nie uruchamia się go ręcznie\n");
         return 1;
     }
+    move_to_tmpfs();
 
     mnt("proc", "/proc", "proc", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
     mnt("sysfs", "/sys", "sysfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL);
@@ -1415,6 +1487,7 @@ int main(int argc, char **argv)
     write_sysctl("/proc/sys/vm/dirty_expire_centisecs", "500");
     mount_volumes();
     amiga_devices();
+    mount_linux_base();
     /* ENVARC: -> ENV:, as the Amiga Startup-Sequence does first; the screen reads its settings there */
     {
         char *cp[] = { SYSMNT "/SYS/C/Copy", "ENVARC:", "ENV:", "ALL", "QUIET", NULL };

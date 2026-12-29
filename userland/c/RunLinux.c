@@ -14,6 +14,7 @@
 #define _GNU_SOURCE
 #include <aether/dos.h>
 #include <aether/filetype.h>
+#include <aether/linuxbase.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -70,6 +71,23 @@ static int is_appimage(const char *path)
 int main(int argc, char **argv)
 {
     int root = 0, keep = 0, i = 1;
+    /* SYS:System/Xwayland is a link to RunLinux: aether-wayland's Xwayland comes from the base,
+       with the descriptors it was given (WAYLAND_SOCKET, -wm, -displayfd) */
+    const char *me = strrchr(argv[0], '/');
+    me = me ? me + 1 : argv[0];
+    if (!strcmp(me, "Xwayland"))
+    {
+        static char *xargv[64];
+        int n = 0;
+        xargv[n++] = argv[0];
+        xargv[n++] = "--keep";
+        xargv[n++] = "/usr/bin/Xwayland";
+        for (int k = 1; k < argc && n < 63; k++)
+            xargv[n++] = argv[k];
+        xargv[n] = NULL;
+        argv = xargv;
+        argc = n;
+    }
     for (; i < argc && argv[i][0] == '-' && argv[i][1] == '-'; i++)
     {
         if (!strcmp(argv[i], "--root")) root = 1;
@@ -83,7 +101,7 @@ int main(int argc, char **argv)
     }
     struct stat st;
     char probe[AETHER_PATH_MAX + 8];
-    snprintf(BASE, sizeof(BASE), "%s/linux", aeth_rundir());
+    snprintf(BASE, sizeof(BASE), "%s", aeth_lb_mountpoint());
     snprintf(probe, sizeof(probe), "%s/usr", BASE);
     if (stat(probe, &st) < 0)
     {
@@ -133,6 +151,11 @@ int main(int argc, char **argv)
     add("--bind"); add("/aether"); add("/aether");          /* SYS:, Work:, RAM: */
     add("--bind"); add(run); add("/run/aether");             /* resolv.conf, localtime, wayland */
     add("--bind"); add(home); add("/home/amiga");
+    /* DNS: the base's /etc/resolv.conf points here */
+    if (access("/etc/resolv.conf", R_OK) == 0)
+    {
+        add("--ro-bind"); add("/etc/resolv.conf"); add("/run/aether/resolv.conf");
+    }
     if (!root)
     {
         add("--unshare-user");
