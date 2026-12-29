@@ -12,11 +12,14 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Workbench pens: grey background, black and white for bevels, blue for the active title */
-#define PEN_BACKGROUND  0xAAAAAAu
+/* Workbench pens, the 3.2 look: grey-blue background, black and white for bevels, blue for the
+ * active window; a light blue for the screen's bar and the windows' pattern, a light grey desk */
+#define PEN_BACKGROUND  0xA7B5CAu
 #define PEN_SHADOW      0x000000u
 #define PEN_SHINE       0xFFFFFFu
-#define PEN_FILL        0x6688BBu
+#define PEN_FILL        0x6688EBu
+#define PEN_LIGHT       0xCFE1FBu
+#define PEN_DESKTOP     0xDDDDDDu
 #define PEN_TEXT        0x000000u
 #define PEN_HIGHLIGHT   0xFFFFFFu
 

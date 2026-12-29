@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -56,7 +57,14 @@ static int cmp_u32(const void *a, const void *b)
 
 static struct AFont *open_psf(const char *path);
 
+static struct AFont *open_font_wh(const char *path, int wpixels, int pixels);
+
 struct AFont *aeth_open_font_size(const char *path, int pixels)
+{
+    return open_font_wh(path, 0, pixels);
+}
+
+static struct AFont *open_font_wh(const char *path, int wpixels, int pixels)
 {
     char host[AETHER_PATH_MAX];
     unsigned char magic[4] = { 0 };
@@ -79,7 +87,7 @@ struct AFont *aeth_open_font_size(const char *path, int pixels)
     if (!outline)
         return open_psf(path);
     struct AFont *f = calloc(1, sizeof(*f));
-    if (font_ft_open(f, path, pixels > 0 ? pixels : 13) < 0)
+    if (font_ft_open_wh(f, path, wpixels, pixels > 0 ? pixels : 13) < 0)
     {
         free(f);
         return NULL;
@@ -87,19 +95,31 @@ struct AFont *aeth_open_font_size(const char *path, int pixels)
     return f;
 }
 
-/* "name/size" as Amiga font names (topaz.font/8); the size is ignored for bitmap fonts */
+/* "name/size" as Amiga font names (topaz.font/8); "name/WxH" stretches (Topaz 8×16, as the
+ * Amiga's tall pixels showed it); the size is ignored for bitmap fonts */
 struct AFont *aeth_open_font(const char *spec)
 {
     char name[AETHER_PATH_MAX];
-    int size = 0;
+    int size = 0, wsize = 0;
     snprintf(name, sizeof(name), "%s", spec);
     char *slash = strrchr(name, '/');
-    if (slash && slash[1] && strspn(slash + 1, "0123456789") == strlen(slash + 1))
+    if (slash && slash[1])
     {
-        size = atoi(slash + 1);
-        *slash = 0;
+        int a = 0, b = 0;
+        char tail;
+        if (sscanf(slash + 1, "%dx%d%c", &a, &b, &tail) == 2 && a > 0 && b > 0)
+        {
+            wsize = a;
+            size = b;
+            *slash = 0;
+        }
+        else if (strspn(slash + 1, "0123456789") == strlen(slash + 1))
+        {
+            size = atoi(slash + 1);
+            *slash = 0;
+        }
     }
-    return aeth_open_font_size(name, size);
+    return open_font_wh(name, wsize, size);
 }
 
 static struct AFont *open_psf(const char *path)
@@ -229,7 +249,7 @@ void aeth_close_font(struct AFont *f)
     free(f);
 }
 
-/* ENV:Sys/font.prefs: lines "system=DejaVuSansMono.ttf/14", "screen=DejaVuSans.ttf/13"; names
+/* ENV:Sys/font.prefs: lines "system=topaz_unicode_ks13_regular.ttf/16", "screen=DejaVuSans.ttf/13"; names
  * without a volume are in FONTS: */
 static struct AFont *prefs_font(const char *key, const char *fallback)
 {
@@ -265,7 +285,7 @@ struct AFont *aeth_default_font(void)
 {
     static struct AFont *def;
     if (!def)
-        def = prefs_font("system", "FONTS:DejaVuSansMono.ttf/14");
+        def = prefs_font("system", "FONTS:topaz_unicode_ks13_regular.ttf/16");
     return def;
 }
 
@@ -273,7 +293,7 @@ struct AFont *aeth_screen_font(void)
 {
     static struct AFont *def;
     if (!def)
-        def = prefs_font("screen", "FONTS:DejaVuSans.ttf/13");
+        def = prefs_font("screen", "FONTS:topaz_unicode_ks13_regular.ttf/16");
     return def;
 }
 

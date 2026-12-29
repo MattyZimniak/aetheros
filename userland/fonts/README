@@ -8,3 +8,9 @@ DejaVuSans.ttf/13; ENV:Sys/font.prefs can change them ("system=..." / "screen=..
 Terminus bitmap fonts (PSF, Unicode), from the console-setup-linux package; Terminus Font is
 (C) Dimitar Toshkov Zhekov, licensed under the SIL Open Font License 1.1. default.psf is a copy
 of one of them, used when no outline font can be opened.
+
+Topaz Unicode (topaz_unicode_ks13_regular.ttf, topaz_unicode_ks13_bold.ttf)
+  The Amiga's Topaz (Kickstart 1.3 shapes) redrawn with Unicode coverage by Screwtape,
+  https://gitlab.com/Screwtapello/topaz-unicode — ISC licence, see LICENSE-TopazUnicode.txt.
+  Taken from Debian's fonts-topaz-unicode 1+git20250226. The TrueType files already have the
+  Amiga's tall pixels: at 16 px each glyph is 8×16. AetherOS's default system and screen font.

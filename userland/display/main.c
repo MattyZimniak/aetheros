@@ -212,7 +212,7 @@ static void draw_window(struct win *w)
         int save_cx1 = rp->cx1;
         if (right - 4 < rp->cx1)
             rp->cx1 = right - 4 > rp->cx0 ? right - 4 : rp->cx0;
-        rp->apen = act ? PEN_SHINE : PEN_TEXT;
+        rp->apen = PEN_TEXT;                 /* black on blue and on grey, as 3.2 */
         rp->jam2 = 0;
         aeth_move(rp, tx, oy + (bt - font->height) / 2 + font->baseline);
         aeth_text(rp, w->title, -1);
@@ -226,7 +226,7 @@ static void draw_window(struct win *w)
 static void draw_screen_bar(void)
 {
     struct ARastPort *rp = &srp;
-    rp->apen = PEN_SHINE;
+    rp->apen = PEN_LIGHT;
     aeth_rect_fill(rp, 0, 0, out.width - 1, bar_h - 2);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, 0, bar_h - 1);

@@ -29,6 +29,12 @@ static pthread_mutex_t ft_lock = PTHREAD_MUTEX_INITIALIZER;
 
 int font_ft_open(struct AFont *f, const char *path, int pixels)
 {
+    return font_ft_open_wh(f, path, 0, pixels);
+}
+
+/* width 0: as wide as the font is drawn for that height; else stretched, as Topaz at 8×16 */
+int font_ft_open_wh(struct AFont *f, const char *path, int wpixels, int pixels)
+{
     FT_Face face;
     pthread_mutex_lock(&ft_lock);
     if (!ft && FT_Init_FreeType(&ft))
@@ -40,7 +46,7 @@ int font_ft_open(struct AFont *f, const char *path, int pixels)
     pthread_mutex_unlock(&ft_lock);
     if (err)
         return -1;
-    if (FT_Set_Pixel_Sizes(face, 0, (FT_UInt)pixels))
+    if (FT_Set_Pixel_Sizes(face, (FT_UInt)(wpixels > 0 ? wpixels : 0), (FT_UInt)pixels))
     {
         FT_Done_Face(face);
         return -1;

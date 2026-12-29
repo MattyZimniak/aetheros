@@ -108,12 +108,12 @@ static int index_of(const char *name)
 static void to_widgets(struct prefsui *ui, struct aeth_prefs *p)
 {
     char name[300];
-    long px = 14;
-    split(aeth_prefs_get(p, "system", "DejaVuSansMono.ttf/14"), name, sizeof(name), &px);
+    long px = 16;
+    split(aeth_prefs_get(p, "system", "topaz_unicode_ks13_regular.ttf/16"), name, sizeof(name), &px);
     aw_set(sys, index_of(name));
     aw_set(syssize, px);
-    px = 13;
-    split(aeth_prefs_get(p, "screen", "DejaVuSans.ttf/13"), name, sizeof(name), &px);
+    px = 16;
+    split(aeth_prefs_get(p, "screen", "topaz_unicode_ks13_regular.ttf/16"), name, sizeof(name), &px);
     aw_set(scr, index_of(name));
     aw_set(scrsize, px);
 }
@@ -133,8 +133,8 @@ static void from_widgets(struct prefsui *ui, struct aeth_prefs *p)
 
 static void defaults(struct aeth_prefs *p)
 {
-    aeth_prefs_set(p, "system", "DejaVuSansMono.ttf/14");
-    aeth_prefs_set(p, "screen", "DejaVuSans.ttf/13");
+    aeth_prefs_set(p, "system", "topaz_unicode_ks13_regular.ttf/16");
+    aeth_prefs_set(p, "screen", "topaz_unicode_ks13_regular.ttf/16");
 }
 
 static AWidget *font_group(const char *title, AWidget **list, AWidget **size)

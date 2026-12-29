@@ -156,7 +156,7 @@ fi
 # file types (DataTypes): the built-in list as an editable file
 mkdir -p "$S/Devs/DataTypes"
 "$U/C/WhatIs" DUMP > "$S/Devs/DataTypes/filetypes"
-cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$S/Fonts/"
+cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$TOP"/userland/fonts/LICENSE-TopazUnicode.txt "$S/Fonts/"
 cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
 # time zones for Prefs/Time (without the duplicates in posix/ and right/)
 mkdir -p "$S/Locale/zoneinfo"
@@ -182,8 +182,8 @@ dwt=0
 EOS
 cat > "$S/Prefs/Env-Archive/Sys/font.prefs" <<'EOS'
 ; AetherOS: czcionka systemowa (Shell, tekst) i ekranowa (tytuły, menu)
-system=DejaVuSansMono.ttf/14
-screen=DejaVuSans.ttf/13
+system=topaz_unicode_ks13_regular.ttf/16
+screen=topaz_unicode_ks13_regular.ttf/16
 EOS
 cat > "$S/S/Startup-Sequence" <<'EOS'
 ; AetherOS Startup-Sequence

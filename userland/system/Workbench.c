@@ -692,8 +692,11 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
     int tw = aeth_text_length(font, label, -1);
     int tx = ic->x + (cw - tw) / 2, ty = y + ih + 3;
     /* labels on the backdrop: white with a black shadow would be MagicWB; 3.x draws them plain */
-    rp->apen = ic->selected ? PEN_FILL : PEN_BACKGROUND;
-    aeth_rect_fill(rp, tx - 2, ty, tx + tw + 1, ty + font->height);
+    if (ic->selected)
+    {
+        rp->apen = PEN_FILL;
+        aeth_rect_fill(rp, tx - 2, ty, tx + tw + 1, ty + font->height);
+    }
     rp->apen = ic->selected ? PEN_SHINE : PEN_TEXT;
     rp->jam2 = 0;
     aeth_move(rp, tx, ty + font->baseline);
@@ -705,11 +708,24 @@ static void redraw(struct wbwin *ww)
     struct ARastPort *rp = &ww->w->rp;
     rp->font = font;
     aeth_set_clip(rp, 0, 0, ww->w->Width, ww->w->Height);
-    rp->apen = PEN_BACKGROUND;
-    aeth_rect_fill(rp, 0, 0, ww->w->Width - 1, ww->w->Height - 1);
     int maxs = ww->content_h - ww->w->Height;
     if (ww->scroll > maxs) ww->scroll = maxs > 0 ? maxs : 0;
     if (ww->scroll < 0) ww->scroll = 0;
+    /* the desk light grey; drawers in the 3.2 pattern (a fine check of two blues, moving with the
+     * contents when scrolled) */
+    if (ww->backdrop)
+    {
+        rp->apen = PEN_DESKTOP;
+        aeth_rect_fill(rp, 0, 0, ww->w->Width - 1, ww->w->Height - 1);
+    }
+    else
+        for (int y = 0; y < ww->w->Height; y++)
+        {
+            uint32_t *row = rp->pixels + (size_t)y * (size_t)rp->stride;
+            int odd = (y + ww->scroll) & 1;
+            for (int x = 0; x < ww->w->Width; x++)
+                row[x] = ((x + odd) & 1) ? PEN_LIGHT : PEN_BACKGROUND;
+        }
     for (int i = 0; i < ww->n; i++)
     {
         int y = ww->icons[i].y - ww->scroll;

@@ -154,7 +154,7 @@ static void sub_box(struct menu *mn, struct mitem *it, struct AFont *f, int *x, 
 void menu_draw_bar(struct menustrip *s, struct ARastPort *rp, struct AFont *f, int bar_h, int screen_w,
                    const struct menustate *st)
 {
-    rp->apen = PEN_SHINE;
+    rp->apen = PEN_LIGHT;
     aeth_rect_fill(rp, 0, 0, screen_w - 1, bar_h - 2);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, 0, bar_h - 1);

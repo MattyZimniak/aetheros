@@ -9,6 +9,7 @@ struct AFont;
 struct ARastPort;
 
 int  font_ft_open(struct AFont *f, const char *path, int pixels);
+int  font_ft_open_wh(struct AFont *f, const char *path, int wpixels, int pixels);
 void font_ft_close(struct AFont *f);
 int  font_ft_length(struct AFont *f, const char *s, int n);
 void font_ft_text(struct ARastPort *rp, const char *s, int n);
