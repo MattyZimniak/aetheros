@@ -57,3 +57,15 @@ nie korzysta. Dzięki temu dane każdego CPU mogą działać w AROS hosted tak s
   nawet na 1 rdzeniu. Przeniesienie planisty (z aarch64-native, ten sam interfejs co exec) wchodzi więc
   do M4.1, nie M4.3. „Wyłączenie przerwań” w nim = blokada sygnałów hosta.
 - Zwykła budowa (bez SMP) daje jądro identyczne bit w bit jak przed M4.
+
+## Wstrzymane (29.12.2026) — zmiana architektury
+
+Decyzja: AROS będzie wyrzucony. Jedynym jądrem zostaje Linux (Kickstart.efi), który sam daje SMP
+i ochronę pamięci; nad nim powstaje od zera natywny, amigowy userland (GPL-3.0). SMP wewnątrz AROS
+przestaje być potrzebne. Stan w chwili wstrzymania:
+
+- `build-smp` (wariant smp) buduje cały AROS; startuje do Workbencha, test 25 rund zadań przechodzi.
+- Pasek Wanderera w budowie SMP pokazuje „SMP: 1 Core” (łatka 0026).
+- Otwarty błąd: czasem uszkodzony nagłówek bloku pamięci zaraz za kontekstem CPU Shella przy jego
+  zakończeniu (TLSF „FREE outside TLSF area”); nie występuje w zwykłej budowie.
+- Łatki 0024–0026 nie zmieniają zwykłej budowy (jądro bit w bit takie samo).
