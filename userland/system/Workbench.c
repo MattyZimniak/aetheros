@@ -592,10 +592,20 @@ static void screen_title(void)
             mb = atol(line + 13) / 1024;
     if (f)
         fclose(f);
+    char clock[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(clock, sizeof(clock), "%H:%M", &tm);
     if (mb >= 0)
-        snprintf(t, sizeof(t), "AetherOS Workbench    %ld MB wolnej pamięci", mb);
+        snprintf(t, sizeof(t), "AetherOS Workbench    %s    %ld MB wolnej pamięci", clock, mb);
     else
-        snprintf(t, sizeof(t), "AetherOS Workbench");
+        snprintf(t, sizeof(t), "AetherOS Workbench    %s", clock);
+    /* only when it changed: the display redraws the bar for each */
+    static char last[128];
+    if (!strcmp(t, last))
+        return;
+    snprintf(last, sizeof(last), "%s", t);
     for (int i = 0; i < MAXWIN; i++)
         if (wins[i])
             aeth_set_screen_title(wins[i]->w, t);
@@ -1388,8 +1398,9 @@ int main(int argc, char **argv)
     {
         struct pollfd p[2] = { { aeth_intuition_fd(), POLLIN, 0 }, { ino, POLLIN, 0 } };
         int r = poll(p, ino >= 0 ? 2 : 1, 2000);
-        if (r == 0 && ++ticks % 5 == 0)
+        if (r == 0)
             screen_title();
+        (void)ticks;
         if (r > 0 && (p[1].revents & POLLIN))
             changes();
         if (r > 0 && (p[0].revents & (POLLHUP | POLLERR)))

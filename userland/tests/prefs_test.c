@@ -172,8 +172,8 @@ int main(int argc, char **argv)
     altgr_z(kw, t);
     expect("znowu pl: AltGr+Z = ż", !strcmp(t, "ż"));
 
-    const char *others[] = { "Font", "Network" };
-    for (int k = 0; k < 2; k++)
+    const char *others[] = { "Font", "Network", "Time" };
+    for (int k = 0; k < 3; k++)
     {
         char path[600];
         snprintf(path, sizeof(path), "%s/%s", argv[1], others[k]);

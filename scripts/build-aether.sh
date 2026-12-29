@@ -54,6 +54,7 @@ cp "$BUSYBOX" "$I/bin/busybox"
 cp "$TOP/userland/init/udhcpc.script" "$I/etc/aether/udhcpc.script"
 chmod 755 "$I/etc/aether/udhcpc.script"
 ln -s /run/aether/resolv.conf "$I/etc/resolv.conf"
+ln -s /run/aether/localtime "$I/etc/localtime"      # Prefs/Time: the zone, in SYS:Locale/zoneinfo
 
 # udev: nazwy i właściwości urządzeń dla libinput, hotplug; krótki zestaw reguł
 mkdir -p "$I/usr/bin" "$I/usr/lib/systemd" "$I/usr/lib/udev/rules.d" "$I/etc/udev" "$I/usr/share/libinput"
@@ -130,6 +131,11 @@ mkdir -p "$S/Devs/DataTypes"
 "$U/C/WhatIs" DUMP > "$S/Devs/DataTypes/filetypes"
 cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$S/Fonts/"
 cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
+# time zones for Prefs/Time (without the duplicates in posix/ and right/)
+mkdir -p "$S/Locale/zoneinfo"
+(cd /usr/share/zoneinfo && find . -path ./posix -prune -o -path ./right -prune -o \( -type f -o -type l \) -print | \
+    cpio -pdmL --quiet "$S/Locale/zoneinfo" 2>/dev/null) || true
+printf '; AetherOS: strefa czasowa i czas z internetu (Prefs/Time)\nzone=Europe/Warsaw\nntp=1\n' > "$S/Prefs/Env-Archive/Sys/time.prefs"
 mkdir -p "$S/Devs/Keymaps"
 cp -a /usr/share/X11/xkb "$S/Devs/Keymaps/xkb"
 cat > "$S/Prefs/Env-Archive/Sys/keyboard.prefs" <<'EOS'

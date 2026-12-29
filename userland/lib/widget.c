@@ -287,7 +287,9 @@ static void group_measure(AWidget *w, int *mw, int *mh)
         }
         else
         {
-            cw += maxlab;
+            /* labelled children sit after the label column; the others take the whole width */
+            if (w->kids[i]->label)
+                cw += maxlab;
             sum += ch;
             if (cw > max) max = cw;
         }
@@ -364,10 +366,11 @@ static void group_arrange(AWidget *w)
         }
         else
         {
-            k->x = x0 + g->labw;
+            int lab = k->label ? g->labw : 0;
+            k->x = x0 + lab;
             k->y = pos;
             k->h = minh[i] + add;
-            int full = aw - g->labw;
+            int full = aw - lab;
             k->w = k->hstretch ? full : (mins[i] < full ? mins[i] : full);
             pos += k->h + SPACING;
         }
@@ -1451,12 +1454,16 @@ AWWindow *aw_window_open_at(const char *title, AWidget *root, int flags, int x, 
     }
     layout_window(win);
     aw_window_redraw(win);
-    /* the first text field gets the cursor */
+    /* the first text field (not a number) gets the cursor */
     AWidget *f[64];
     int n = 0;
     focusables(root, f, &n, 64);
-    if (n)
-        aw_focus(f[0]);
+    for (int i = 0; i < n; i++)
+        if (f[i]->cls == &string_class && !((String *)f[i])->numeric)
+        {
+            aw_focus(f[i]);
+            break;
+        }
     return win;
 }
 
@@ -1666,4 +1673,9 @@ void aw_set_secret(AWidget *w, int on)
         ((String *)w)->secret = on;
         aw_redraw(w);
     }
+}
+
+int aw_has_focus(AWidget *w)
+{
+    return w && w->win && w->win->focus == w;
 }

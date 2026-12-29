@@ -41,6 +41,7 @@
 #include <time.h>
 
 #include <aether/dos.h>
+#include <aether/timeprefs.h>
 
 #define SYSMNT "/aether"                 /* volumes are mounted under it: /aether/SYS, /aether/Work */
 #define ESPMNT SYSMNT "/ESP"            /* EFI partition: Kickstart, logs, Wi-Fi networks; no volume */
@@ -1037,6 +1038,44 @@ static void start_dhcp(const char *ifname)
     }
 }
 
+/* time: the zone from ENV:Sys/time.prefs (Europe/Warsaw when none), and with ntp=1 the time from the
+ * internet once the network has an address (a child process, so the start does not wait) */
+static void setup_time(void)
+{
+    char zone[100] = "Europe/Warsaw", line[200];
+    int ntp = 1;
+    FILE *f = fopen(ENVDIR "/Sys/time.prefs", "r");
+    while (f && fgets(line, sizeof(line), f))
+    {
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "zone=", 5) && line[5])
+            snprintf(zone, sizeof(zone), "%s", line + 5);
+        else if (!strncmp(line, "ntp=", 4))
+            ntp = atoi(line + 4);
+    }
+    if (f)
+        fclose(f);
+    if (aeth_set_zone(zone) < 0)
+        say("strefa czasowa %s: brak w LOCALE:zoneinfo", zone);
+    else
+        say("strefa czasowa: %s", zone);
+    if (!ntp || fork() != 0)
+        return;
+    prctl(PR_SET_NAME, "aetheros-ntp");
+    /* up to two minutes for an address (DHCP, Wi-Fi) */
+    for (int i = 0; i < 24; i++)
+    {
+        double off;
+        if (access(ENVDIR "/AetherOS-IP", F_OK) == 0 && aeth_ntp(NULL, 1, &off) == 0)
+        {
+            say("czas z internetu (zegar różnił się o %.1f s)", off);
+            _exit(0);
+        }
+        sleep(5);
+    }
+    _exit(0);
+}
+
 static void setup_network(void)
 {
     char wifi_if[8][IFNAMSIZ];
@@ -1375,6 +1414,7 @@ int main(int argc, char **argv)
     system_keys_watcher();
     settle_sound();
     setup_network();
+    setup_time();
 
     say("start S:Startup-Sequence");
     pid_t console = -1;

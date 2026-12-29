@@ -131,6 +131,7 @@ const char *aw_get_text(AWidget *w);
 void        aw_set_items(AWidget *w, const char **items, int n);     /* list, chooser, radio */
 void        aw_disable(AWidget *w, int disabled);
 void        aw_focus(AWidget *w);
+int         aw_has_focus(AWidget *w);
 
 /* signals: called when the user changes the widget; aw_link copies the value into another */
 void aw_connect(AWidget *src, AWSignal fn, void *user);
