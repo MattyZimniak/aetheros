@@ -12,6 +12,7 @@
  */
 #define _GNU_SOURCE
 #include "display.h"
+#include "menu.h"
 #include "../lib/display_proto.h"
 #include <aether/dos.h>
 #include <aether/graphics.h>
@@ -52,6 +53,7 @@ struct win
     size_t    size;
     int       zx, zy, ziw, zih;     /* the other size for the zoom gadget */
     int       zoomed;
+    struct menustrip *menu;         /* shown in the screen bar while the menu button is held */
 };
 
 static struct output out;
@@ -74,6 +76,11 @@ enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS };
 static int mode = NONE;
 static struct win *grab;
 static int grab_dx, grab_dy, size_w, size_h;
+
+/* the menu while the right button is held */
+static struct win *menu_win;
+static struct menustate mst = { -1, -1, -1 };
+static int mbx, mby, mbw, mbh;      /* the box drawn last */
 
 /* ------------------------------------------------------------------ geometry */
 
@@ -283,14 +290,21 @@ static void compose(void)
     aeth_set_clip(&srp, x0, y0, x1, y1);
     srp.apen = PEN_BACKGROUND;
     aeth_rect_fill(&srp, x0, y0, x1 - 1, y1 - 1);
-    if (y0 < bar_h)
-        draw_screen_bar();
     for (int i = 0; i < nwins; i++)
     {
         struct win *w = wins[i];
         if (w->x < x1 && w->y < y1 && w->x + outer_w(w) > x0 && w->y + outer_h(w) > y0)
             draw_window(w);
     }
+    if (y0 < bar_h)
+    {
+        if (menu_win)
+            menu_draw_bar(menu_win->menu, &srp, font, bar_h, out.width, &mst);
+        else
+            draw_screen_bar();
+    }
+    if (menu_win)
+        menu_draw_box(menu_win->menu, &srp, font, &mst, &mbx, &mby, &mbw, &mbh);
     if (!out.hw_cursor)
         draw_soft_pointer();
     aeth_set_clip(&srp, 0, 0, out.width, out.height);
@@ -330,6 +344,17 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
     struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = cls, .f = code, .a = (int32_t)q, .b = mx, .c = my };
     if (text)
         snprintf(m.text, sizeof(m.text), "%s", text);
+    send_msg(w->client, &m, -1);
+}
+
+/* MENUPICK, with the picked item's flags now (check marks) in d */
+static void menu_event(struct win *w, uint32_t code, uint32_t q)
+{
+    if (!w || !(w->idcmp & IDCMP_MENUPICK))
+        return;
+    struct mitem *it = w->menu ? menu_item(w->menu, code) : NULL;
+    struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = IDCMP_MENUPICK, .f = code, .a = (int32_t)q,
+                      .d = it ? it->flags : 0 };
     send_msg(w->client, &m, -1);
 }
 
@@ -426,6 +451,13 @@ static void remove_win(struct win *w)
         if (nwins)
             set_active(wins[nwins - 1]);
     }
+    if (menu_win == w)
+    {
+        menu_win = NULL;
+        damage(0, 0, out.width, bar_h);
+        damage(mbx, mby, mbw, mbh);
+    }
+    menu_free(w->menu);
     if (w->buf)
         munmap(w->buf, w->size ? w->size : 4);
     if (w->memfd >= 0)
@@ -471,7 +503,18 @@ static void key(int code, int down, uint32_t q, const char *text);
 static void client_msg(int ci)
 {
     struct dmsg m;
-    ssize_t n = recv(clients[ci].fd, &m, sizeof(m), MSG_DONTWAIT);
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = { &m, sizeof(m) };
+    struct msghdr mh = { 0 };
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    int mfd = -1;
+    ssize_t n = recvmsg(clients[ci].fd, &mh, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+    for (struct cmsghdr *c = n > 0 ? CMSG_FIRSTHDR(&mh) : NULL; c; c = CMSG_NXTHDR(&mh, c))
+        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS)
+            memcpy(&mfd, CMSG_DATA(c), sizeof(int));
     if (n <= 0)
     {
         if (n == 0 || (errno != EAGAIN && errno != EINTR))
@@ -486,11 +529,44 @@ static void client_msg(int ci)
         return;
     }
     if (n != sizeof(m))
+    {
+        if (mfd >= 0)
+            close(mfd);
         return;
+    }
     m.text[sizeof(m.text) - 1] = 0;
     struct win *w = by_id(ci, m.win);
     switch (m.type)
     {
+    case DM_SET_MENU:
+        if (w && mfd >= 0 && m.a > 0 && m.a <= 256 * 1024)
+        {
+            char *text = malloc((size_t)m.a);
+            ssize_t got = pread(mfd, text, (size_t)m.a, 0);
+            if (got > 0)
+            {
+                if (menu_win == w)
+                {
+                    menu_win = NULL;
+                    damage(0, 0, out.width, bar_h);
+                    damage(mbx, mby, mbw, mbh);
+                }
+                menu_free(w->menu);
+                w->menu = menu_parse(text, (size_t)got);
+                w->idcmp |= IDCMP_MENUPICK;
+            }
+            free(text);
+        }
+        else if (w && m.a == 0)
+        {
+            menu_free(w->menu);
+            w->menu = NULL;
+        }
+        break;
+    case DM_MENU_FLAGS:
+        if (w && w->menu)
+            menu_set_flags(w->menu, (uint32_t)m.a, (uint16_t)m.b);
+        break;
     case DM_SCREEN_INFO:
     {
         struct dmsg r = { .type = DM_SCREEN, .c = out.width, .d = out.height };
@@ -607,6 +683,8 @@ static void client_msg(int ci)
         }
         break;
     }
+    if (mfd >= 0)
+        close(mfd);
 }
 
 /* ------------------------------------------------------------------ interaction */
@@ -637,6 +715,23 @@ static void pointer_to(int x, int y)
     py = y;
     out_cursor_move(&out, x, y);
 
+    if (menu_win)
+    {
+        struct menustate before = mst;
+        if (menu_hit(menu_win->menu, bar_h, px, py, &mst))
+        {
+            damage(mbx, mby, mbw, mbh);
+            if (before.menu != mst.menu)
+                damage(0, 0, out.width, bar_h);
+            int x, y, w, h;
+            /* the new box: drawn clipped to nothing first, to learn its size */
+            struct ARastPort tmp = srp;
+            aeth_set_clip(&tmp, 0, 0, 0, 0);
+            menu_draw_box(menu_win->menu, &tmp, font, &mst, &x, &y, &w, &h);
+            damage(x, y, w, h);
+        }
+        return;
+    }
     if (mode == DRAG && grab)
     {
         damage_win(grab);
@@ -680,9 +775,30 @@ static void button(int b, int down)
     else
         pbuttons &= ~(1 << b);
 
+    if (b == 1 && down && active && active->menu && mode == NONE)
+    {
+        /* the menu button: the active window's menus in the screen bar */
+        menu_win = active;
+        mst = (struct menustate){ -1, -1, -1 };
+        mbw = mbh = 0;
+        menu_layout(menu_win->menu, font, bar_h, out.width, out.height);
+        damage(0, 0, out.width, bar_h);
+        pointer_to(px, py);
+        return;
+    }
+    if (b == 1 && !down && menu_win)
+    {
+        struct win *w = menu_win;
+        uint32_t code = menu_select(w->menu, &mst);
+        menu_win = NULL;
+        damage(0, 0, out.width, bar_h);
+        damage(mbx, mby, mbw, mbh);
+        menu_event(w, code, 0);
+        return;
+    }
     if (b != 0)
     {
-        /* right and middle: to the active window (menus come later) */
+        /* right and middle without a menu: to the active window */
         if (active)
             event(active, IDCMP_MOUSEBUTTONS, b == 1 ? (down ? MENUDOWN : MENUUP) : (down ? MIDDLEDOWN : MIDDLEUP), 0,
                   px - active->x - b_left(active), py - active->y - b_top(active), NULL);
@@ -777,6 +893,17 @@ static void key(int code, int down, uint32_t q, const char *text)
 {
     if (!active)
         return;
+    /* Amiga-key shortcuts of the active window's menu (right or left Amiga: PC laptops often have
+     * only the left Windows key) */
+    if (down && text && text[0] && active->menu && (q & (IEQUALIFIER_RCOMMAND | IEQUALIFIER_LCOMMAND)))
+    {
+        uint32_t c = menu_shortcut(active->menu, text);
+        if (c != MENUNULL)
+        {
+            menu_event(active, c, q);
+            return;
+        }
+    }
     event(active, IDCMP_RAWKEY, (uint32_t)code | (down ? 0 : IEQUALIFIER_RELEASE), q, 0, 0, text);
     if (down && text && text[0])
         event(active, IDCMP_VANILLAKEY, (unsigned char)text[0], q, 0, 0, text);

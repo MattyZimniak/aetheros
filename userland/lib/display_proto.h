@@ -21,6 +21,8 @@ enum
     DM_SCREENSHOT,          /* text = Linux path of a PPM file (test builds) */
     DM_INJECT_KEY,          /* a = Linux key code, b = 1 down / 0 up (test builds) */
     DM_INJECT_MOUSE,        /* a,b = absolute x,y; c = buttons mask (test builds) */
+    DM_SET_MENU,            /* win, a = length; with a memfd holding the strip as text (display/menu.c) */
+    DM_MENU_FLAGS,          /* win, a = menu code, b = flags */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */

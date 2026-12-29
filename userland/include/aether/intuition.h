@@ -29,6 +29,7 @@
 #define IDCMP_REFRESHWINDOW  0x00000004
 #define IDCMP_MOUSEBUTTONS   0x00000008
 #define IDCMP_MOUSEMOVE      0x00000010
+#define IDCMP_MENUPICK       0x00000100
 #define IDCMP_CLOSEWINDOW    0x00000200
 #define IDCMP_RAWKEY         0x00000400
 #define IDCMP_ACTIVEWINDOW   0x00040000
@@ -60,6 +61,8 @@
 
 /* RAWKEY codes are Linux key codes (KEY_UP = 103 ...); VANILLAKEY carries the text in Text[] */
 
+struct ANewMenu;
+
 struct AWindow
 {
     int              id;
@@ -69,6 +72,7 @@ struct AWindow
     int              fd;               /* the shared buffer */
     size_t           size;
     void            *user;
+    const struct ANewMenu *menu;       /* the strip set with aeth_set_menu */
 };
 
 struct AIntuiMessage
@@ -79,7 +83,45 @@ struct AIntuiMessage
     int              MouseX, MouseY;   /* inside the window */
     char             Text[8];          /* VANILLAKEY: the character, UTF-8 */
     struct AWindow  *IDCMPWindow;
+    uint32_t         Seconds, Micros;  /* when it arrived (for double clicks) */
+    uint16_t         MenuFlags;        /* MENUPICK: the item's flags now (CHECKED) */
 };
+
+/* Menus, as GadTools' NewMenu: an array ending with NM_END. The display draws them in the
+ * screen bar while the right button is held and sends IDCMP_MENUPICK with the code. */
+struct ANewMenu
+{
+    uint8_t     nm_Type;               /* NM_TITLE, NM_ITEM, NM_SUB, NM_END */
+    const char *nm_Label;              /* NM_BARLABEL for a separator */
+    const char *nm_CommKey;            /* Amiga-key shortcut, "O"; NULL for none */
+    uint16_t    nm_Flags;
+    uint32_t    nm_MutualExclude;      /* CHECKIT items (by position in their box) this one clears */
+    void       *nm_UserData;
+};
+#define NM_END        0
+#define NM_TITLE      1
+#define NM_ITEM       2
+#define NM_SUB        3
+#define NM_BARLABEL   ((const char *)-1)
+#define NM_MENUDISABLED 0x0001
+#define NM_ITEMDISABLED 0x0001
+#define CHECKIT       0x0002
+#define CHECKED       0x0004
+#define MENUTOGGLE    0x0008
+
+#define MENUNULL      0xFFFF
+#define NOITEM        0x3F
+#define NOSUB         0x1F
+#define MENUNUM(c)    ((c) & 0x1F)
+#define ITEMNUM(c)    (((c) >> 5) & 0x3F)
+#define SUBNUM(c)     (((c) >> 11) & 0x1F)
+#define FULLMENUNUM(m, i, s) ((uint32_t)((m) & 0x1F) | (((uint32_t)(i) & 0x3F) << 5) | (((uint32_t)(s) & 0x1F) << 11))
+
+int   aeth_set_menu(struct AWindow *w, const struct ANewMenu *nm);       /* NULL: no menu */
+void *aeth_menu_userdata(struct AWindow *w, uint32_t code);
+void  aeth_menu_flags(struct AWindow *w, uint32_t code, uint16_t flags); /* disable, check ... */
+/* two clicks close enough in time for a double click (Input prefs: 0.5 s) */
+int   aeth_double_click(uint32_t s1, uint32_t m1, uint32_t s2, uint32_t m2);
 
 /* Connection to aether-display (done by the first call, if not before). -1 if there is no display. */
 int  aeth_intuition_open(void);

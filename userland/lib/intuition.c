@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define MAX_WINDOWS 64
@@ -59,6 +60,24 @@ static int recv_dmsg(struct dmsg *m, int *fd, int block)
 static int send_dmsg(const struct dmsg *m)
 {
     return send(sock, m, sizeof(*m), MSG_NOSIGNAL) == (ssize_t)sizeof(*m) ? 0 : -1;
+}
+
+static int send_dmsg_fd(const struct dmsg *m, int fd)
+{
+    char cbuf[CMSG_SPACE(sizeof(int))];
+    struct iovec iov = { (void *)m, sizeof(*m) };
+    struct msghdr mh = { 0 };
+    mh.msg_iov = &iov;
+    mh.msg_iovlen = 1;
+    memset(cbuf, 0, sizeof(cbuf));
+    mh.msg_control = cbuf;
+    mh.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *c = CMSG_FIRSTHDR(&mh);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(c), &fd, sizeof(int));
+    return sendmsg(sock, &mh, MSG_NOSIGNAL) == (ssize_t)sizeof(*m) ? 0 : -1;
 }
 
 static struct AWindow *by_id(int id)
@@ -228,6 +247,12 @@ static struct AIntuiMessage *to_imsg(const struct dmsg *m)
     cur.MouseX = m->b;
     cur.MouseY = m->c;
     memcpy(cur.Text, m->text, sizeof(cur.Text) - 1);
+    if (cur.Class == IDCMP_MENUPICK)
+        cur.MenuFlags = (uint16_t)m->d;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    cur.Seconds = (uint32_t)ts.tv_sec;
+    cur.Micros = (uint32_t)(ts.tv_nsec / 1000);
     return &cur;
 }
 
@@ -276,4 +301,102 @@ int aeth_display_test(const struct dmsg *m)
     if (aeth_intuition_open() < 0)
         return -1;
     return send_dmsg(m);
+}
+
+/* ------------------------------------------------------------------ menus */
+
+static void append(char **buf, size_t *len, size_t *cap, const char *s)
+{
+    size_t l = strlen(s);
+    if (*len + l + 1 > *cap)
+    {
+        *cap = (*len + l + 1) * 2;
+        *buf = realloc(*buf, *cap);
+    }
+    memcpy(*buf + *len, s, l + 1);
+    *len += l;
+}
+
+/* a label without tabs and new lines (they separate the fields) */
+static void clean(char *out, size_t size, const char *s)
+{
+    size_t i = 0;
+    for (; s && *s && i + 1 < size; s++)
+        out[i++] = (*s == '\t' || *s == '\n') ? ' ' : *s;
+    out[i] = 0;
+}
+
+int aeth_set_menu(struct AWindow *w, const struct ANewMenu *nm)
+{
+    struct dmsg m = { .type = DM_SET_MENU, .win = w->id };
+    w->menu = nm;
+    if (!nm)
+        return send_dmsg(&m);
+    char *buf = NULL, line[400], label[200], key[16];
+    size_t len = 0, cap = 0;
+    append(&buf, &len, &cap, "");
+    for (; nm->nm_Type != NM_END; nm++)
+    {
+        int bar = nm->nm_Label == NM_BARLABEL;
+        clean(label, sizeof(label), bar ? "" : nm->nm_Label);
+        clean(key, sizeof(key), nm->nm_CommKey);
+        if (nm->nm_Type == NM_TITLE)
+            snprintf(line, sizeof(line), "T\t%s\t%u\n", label, nm->nm_Flags);
+        else
+            snprintf(line, sizeof(line), "%c\t%s\t%s\t%u\t%u\n", nm->nm_Type == NM_SUB ? 'S' : 'I', label, key,
+                     nm->nm_Flags, nm->nm_MutualExclude);
+        append(&buf, &len, &cap, line);
+    }
+    int fd = memfd_create("aether-menu", MFD_CLOEXEC);
+    int rc = -1;
+    if (fd >= 0 && write(fd, buf, len) == (ssize_t)len)
+    {
+        m.a = (int32_t)len;
+        rc = send_dmsg_fd(&m, fd);
+    }
+    if (fd >= 0)
+        close(fd);
+    free(buf);
+    return rc;
+}
+
+static const struct ANewMenu *find_entry(const struct ANewMenu *nm, uint32_t code)
+{
+    int mi = -1, ii = -1, si = -1;
+    int want_m = (int)MENUNUM(code), want_i = (int)ITEMNUM(code), want_s = (int)SUBNUM(code);
+    for (; nm && nm->nm_Type != NM_END; nm++)
+    {
+        if (nm->nm_Type == NM_TITLE) { mi++; ii = -1; si = -1; }
+        else if (nm->nm_Type == NM_ITEM) { ii++; si = -1; }
+        else if (nm->nm_Type == NM_SUB) si++;
+        if (mi != want_m)
+            continue;
+        if (nm->nm_Type == NM_TITLE && want_i == NOITEM)
+            return nm;
+        if (nm->nm_Type == NM_ITEM && ii == want_i && want_s == NOSUB)
+            return nm;
+        if (nm->nm_Type == NM_SUB && ii == want_i && si == want_s)
+            return nm;
+    }
+    return NULL;
+}
+
+void *aeth_menu_userdata(struct AWindow *w, uint32_t code)
+{
+    if (code == MENUNULL)
+        return NULL;
+    const struct ANewMenu *e = find_entry(w->menu, code);
+    return e ? e->nm_UserData : NULL;
+}
+
+void aeth_menu_flags(struct AWindow *w, uint32_t code, uint16_t flags)
+{
+    struct dmsg m = { .type = DM_MENU_FLAGS, .win = w->id, .a = (int32_t)code, .b = flags };
+    send_dmsg(&m);
+}
+
+int aeth_double_click(uint32_t s1, uint32_t m1, uint32_t s2, uint32_t m2)
+{
+    long long d = ((long long)s2 - s1) * 1000000LL + ((long long)m2 - m1);
+    return d >= 0 && d < 500000;
 }
