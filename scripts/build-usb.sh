@@ -59,5 +59,11 @@ start=$((2048 + (ESP_MB + DH0_MB) * 2048)), size=$((WORK_MB * 2048)), type=0FC63
 EOF
 dd if="$OUT/esp.img" of="$IMG" bs=1M seek=1 conv=notrunc status=none
 dd if="$DH0" of="$IMG" bs=1M seek=$((1 + ESP_MB)) conv=notrunc status=none
-rm -f "$OUT/esp.img" "$OUT/loader.conf" "$OUT/aetheros.conf"
-ls -la "$IMG"
+# paczka aktualizacji (bez kasowania Work): scripts/aetheros-update.sh na Linuksie
+U=$OUT/aetheros-update
+rm -rf "$U" && mkdir -p "$U"
+cp "$OUT/Kickstart.efi" "$DH0" "$OUT/loader.conf" "$OUT/aetheros.conf" "$TOP/scripts/aetheros-update.sh" "$U/"
+cp "$SDBOOT" "$U/BOOTX64.EFI"
+tar -C "$OUT" -cf - aetheros-update | zstd -q -T0 -10 > "$OUT/aetheros-update.tar.zst"
+rm -rf "$U" "$OUT/esp.img" "$OUT/loader.conf" "$OUT/aetheros.conf"
+ls -la "$IMG" "$OUT/aetheros-update.tar.zst"

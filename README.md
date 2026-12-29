@@ -94,6 +94,15 @@ scripts/build-usb.sh       # image-usb/aetheros-usb.img (build-image.sh, build-d
 sudo dd if=image-usb/aetheros-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
 ```
 
+Aktualizacja bez kasowania Work: `build-usb.sh` robi też `aetheros-update.tar.zst`. Na Linuksie:
+
+```
+zstd -dc aetheros-update.tar.zst | tar -x && cd aetheros-update
+sudo ./aetheros-update.sh /dev/sdX   # nowy Kickstart (stary → Kickstart-old.efi, w menu po spacji), nowy System
+```
+
+Work (DH1:) i katalog `AetherOS/` na partycji EFI (dzienniki, Wi-Fi) zostają; System (DH0:) jest nadpisywany.
+
 Secure Boot musi być wyłączony. Dzienniki (start, Wi-Fi) zapisują się na partycji EFI w `AetherOS/`
 (w AROS: `EMU:ESP/AetherOS/aetheros-boot.log`).
 
