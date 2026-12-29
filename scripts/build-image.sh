@@ -56,7 +56,7 @@ if [ ! -d "$KMODS/$KVER" ]; then
 fi
 # TARGET=qemu (bochs) albo x280 (Intel i915, NVMe, USB, touchpad/trackpoint przez psmouse)
 case "${TARGET:-qemu}" in
-    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse iwlmvm r8152 cdc_ether"}
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse iwlmvm r8152 cdc_ether thinkpad_acpi"}
           FW=${FW:-"iwlwifi-8265-36.ucode i915/kbl_dmc_ver1_04.bin regulatory.db regulatory.db.p7s"}
           WIFI=${WIFI:-1}
           SND_MODS=${SND_MODS:-"snd_hda_intel snd_hda_codec_realtek snd_hda_codec_hdmi"} ;;

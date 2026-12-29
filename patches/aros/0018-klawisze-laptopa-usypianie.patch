@@ -1,0 +1,216 @@
+From effe829376490d3a7ddb37d809ba98df2bda4bc7 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 12:40:02 +0100
+Subject: [PATCH] =?UTF-8?q?AetherOS:=20klawisze=20jasno=C5=9Bci=20i=20g?=
+ =?UTF-8?q?=C5=82o=C5=9Bno=C5=9Bci,=20u=C5=9Bpienie=20(pokrywa,=20Fn+4),?=
+ =?UTF-8?q?=20aetheros.sleep=3D?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 165 ++++++++++++++++++++++-
+ 1 file changed, 163 insertions(+), 2 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index d9a483cf..dd932261 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -486,6 +486,137 @@ static void system_stop(int cmd)
+     reboot(cmd);
+ }
+ 
++/*
++ * Klawisze laptopa (X280: Fn+F5/F6 jasność, F1–F3 głośność, Fn+4 i pokrywa — uśpienie). Linux sam
++ * ich nie obsługuje bez pulpitu, więc robi to ten sam proces, co reset i przycisk zasilania.
++ */
++static void backlight_step(int up)
++{
++    DIR *d = opendir("/sys/class/backlight");
++    struct dirent *e;
++    char path[300], buf[32];
++    if (!d)
++        return;
++    while ((e = readdir(d)))
++    {
++        long cur, max, step;
++        FILE *f;
++        if (e->d_name[0] == '.')
++            continue;
++        snprintf(path, sizeof(path), "/sys/class/backlight/%s/max_brightness", e->d_name);
++        if (!(f = fopen(path, "r")))
++            continue;
++        max = fgets(buf, sizeof(buf), f) ? atol(buf) : 0;
++        fclose(f);
++        snprintf(path, sizeof(path), "/sys/class/backlight/%s/brightness", e->d_name);
++        if (max <= 0 || !(f = fopen(path, "r+")))
++            continue;
++        cur = fgets(buf, sizeof(buf), f) ? atol(buf) : 0;
++        step = max / 20 ? max / 20 : 1;                         /* 5% */
++        cur += up ? step : -step;
++        if (cur < step)
++            cur = step;                                         /* nie gasimy ekranu do zera */
++        if (cur > max)
++            cur = max;
++        rewind(f);
++        fprintf(f, "%ld\n", cur);
++        fclose(f);
++        break;                                                  /* pierwsze podświetlenie wystarczy */
++    }
++    closedir(d);
++}
++
++/* głośność wyjścia „Master” karty 0 (krok 5%) albo wyciszenie; przez libasound, jak unmute_sound() */
++static void volume_change(int delta, int toggle_mute)
++{
++    void *h = dlopen("libasound.so.2", RTLD_NOW | RTLD_LOCAL);
++    if (!h)
++        return;
++#define SYM(r, name, args) r (*name) args = dlsym(h, #name)
++    SYM(int, snd_mixer_open, (void **, int));
++    SYM(int, snd_mixer_attach, (void *, const char *));
++    SYM(int, snd_mixer_selem_register, (void *, void *, void *));
++    SYM(int, snd_mixer_load, (void *));
++    SYM(int, snd_mixer_close, (void *));
++    SYM(void *, snd_mixer_first_elem, (void *));
++    SYM(void *, snd_mixer_elem_next, (void *));
++    SYM(const char *, snd_mixer_selem_get_name, (void *));
++    SYM(int, snd_mixer_selem_has_playback_volume, (void *));
++    SYM(int, snd_mixer_selem_has_playback_switch, (void *));
++    SYM(int, snd_mixer_selem_get_playback_volume_range, (void *, long *, long *));
++    SYM(int, snd_mixer_selem_get_playback_volume, (void *, int, long *));
++    SYM(int, snd_mixer_selem_set_playback_volume_all, (void *, long));
++    SYM(int, snd_mixer_selem_get_playback_switch, (void *, int, int *));
++    SYM(int, snd_mixer_selem_set_playback_switch_all, (void *, int));
++#undef SYM
++    void *mix = NULL;
++    if (!snd_mixer_open || !snd_mixer_attach || !snd_mixer_selem_register || !snd_mixer_load ||
++        !snd_mixer_close || !snd_mixer_first_elem || !snd_mixer_elem_next || !snd_mixer_selem_get_name ||
++        !snd_mixer_selem_has_playback_volume || !snd_mixer_selem_has_playback_switch ||
++        !snd_mixer_selem_get_playback_volume_range || !snd_mixer_selem_get_playback_volume ||
++        !snd_mixer_selem_set_playback_volume_all || !snd_mixer_selem_get_playback_switch ||
++        !snd_mixer_selem_set_playback_switch_all || snd_mixer_open(&mix, 0) < 0)
++        goto out;
++    if (snd_mixer_attach(mix, "default") >= 0 && snd_mixer_selem_register(mix, NULL, NULL) >= 0 &&
++        snd_mixer_load(mix) >= 0)
++    {
++        void *master = NULL, *e;
++        for (e = snd_mixer_first_elem(mix); e; e = snd_mixer_elem_next(e))
++        {
++            const char *name = snd_mixer_selem_get_name(e);
++            if (name && !strcmp(name, "Master"))
++                master = e;
++            else if (!master && snd_mixer_selem_has_playback_volume(e) && name && !strstr(name, "Mic"))
++                master = e;
++        }
++        if (master && toggle_mute && snd_mixer_selem_has_playback_switch(master))
++        {
++            int on = 1;
++            snd_mixer_selem_get_playback_switch(master, 0, &on);
++            snd_mixer_selem_set_playback_switch_all(master, !on);
++        }
++        else if (master && snd_mixer_selem_has_playback_volume(master))
++        {
++            long lo, hi, cur = 0;
++            if (snd_mixer_selem_get_playback_volume_range(master, &lo, &hi) >= 0 && hi > lo)
++            {
++                long step = (hi - lo) / 20 ? (hi - lo) / 20 : 1;
++                snd_mixer_selem_get_playback_volume(master, 0, &cur);
++                cur += delta > 0 ? step : -step;
++                if (cur < lo)
++                    cur = lo;
++                if (cur > hi)
++                    cur = hi;
++                snd_mixer_selem_set_playback_volume_all(master, cur);
++                say("głośność: %ld%%", (cur - lo) * 100 / (hi - lo));
++                if (delta > 0 && snd_mixer_selem_has_playback_switch(master))
++                    snd_mixer_selem_set_playback_switch_all(master, 1);   /* głośniej = bez wyciszenia */
++            }
++        }
++    }
++    snd_mixer_close(mix);
++out:
++    dlclose(h);
++}
++
++/* uśpienie w pamięci (S3 albo s2idle, jak ustawił Linux); AROS po wybudzeniu działa dalej */
++static void prepare_display(void);
++
++static void suspend_now(void)
++{
++    char state[16] = "mem";
++    /* aetheros.sleep=freeze: uśpienie bez firmware (s2idle), gdy S3 na danym sprzęcie zawodzi */
++    /* aetheros.sleep=off: pokrywa i Fn+4 nic nie robią */
++    cmdline_arg("aetheros.sleep", state, sizeof(state));
++    if (!strcmp(state, "off"))
++        return;
++    sync();
++    write_sysctl("/sys/power/state", state);   /* wraca dopiero po wybudzeniu */
++    say("wybudzenie");
++    /* niektóre karty (np. QEMU) wracają bez trybu ekranu: ustawiamy go jeszcze raz, jak przy starcie */
++    prepare_display();
++}
++
+ static void system_keys_watcher(void)
+ {
+     struct pollfd fds[32];
+@@ -500,12 +631,16 @@ static void system_keys_watcher(void)
+     {
+         char path[32];
+         unsigned long keys[KEY_MAX / (8 * sizeof(long)) + 1] = { 0 };
++        unsigned long sw[SW_MAX / (8 * sizeof(long)) + 1] = { 0 };
+         snprintf(path, sizeof(path), "/dev/input/event%d", i);
+         int fd = open(path, O_RDONLY | O_CLOEXEC);
+         if (fd < 0)
+             continue;
+-        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0 &&
+-            (KEYBIT(keys, KEY_POWER) || KEYBIT(keys, KEY_LEFTCTRL)))
++        int keyok = ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(keys)), keys) >= 0;
++        int swok = ioctl(fd, EVIOCGBIT(EV_SW, sizeof(sw)), sw) >= 0;
++        if ((keyok && (KEYBIT(keys, KEY_POWER) || KEYBIT(keys, KEY_LEFTCTRL) || KEYBIT(keys, KEY_BRIGHTNESSUP) ||
++                       KEYBIT(keys, KEY_VOLUMEUP) || KEYBIT(keys, KEY_SLEEP))) ||
++            (swok && KEYBIT(sw, SW_LID)))
+         {
+             fds[n].fd = fd;
+             fds[n].events = POLLIN;
+@@ -529,11 +664,37 @@ static void system_keys_watcher(void)
+             r = read(fds[i].fd, ev, sizeof(ev));
+             for (int k = 0; k < (int)(r / (ssize_t)sizeof(ev[0])); k++)
+             {
++                if (ev[k].type == EV_SW && ev[k].code == SW_LID && ev[k].value == 1)
++                {
++                    suspend_now();      /* zamknięta pokrywa */
++                    continue;
++                }
+                 if (ev[k].type != EV_KEY || ev[k].code > KEY_MAX)
+                     continue;
+                 down[ev[k].code] = ev[k].value != 0;
++                if (ev[k].value == 0)
++                    continue;
++
++                /* przytrzymanie (powtarzanie) zmienia jasność i głośność dalej */
++                switch (ev[k].code)
++                {
++                case KEY_BRIGHTNESSUP:   backlight_step(1);    continue;
++                case KEY_BRIGHTNESSDOWN: backlight_step(0);    continue;
++                case KEY_VOLUMEUP:       volume_change(1, 0);  continue;
++                case KEY_VOLUMEDOWN:     volume_change(-1, 0); continue;
++                }
+                 if (ev[k].value != 1)
+                     continue;
++                if (ev[k].code == KEY_MUTE)
++                {
++                    volume_change(0, 1);
++                    continue;
++                }
++                if (ev[k].code == KEY_SLEEP || ev[k].code == KEY_SUSPEND)
++                {
++                    suspend_now();
++                    continue;
++                }
+ 
+                 int ctrl = down[KEY_LEFTCTRL] || down[KEY_RIGHTCTRL];
+                 int lamiga = down[KEY_LEFTMETA];
+-- 
+2.43.0
+
