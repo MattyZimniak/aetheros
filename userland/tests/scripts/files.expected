@@ -1,0 +1,23 @@
+--- Dir
+     src (dir)
+  a.txt                             b.TXT                           
+--- List #?.txt
+a.txt 9
+b.TXT 6
+--- Copy ALL
+a.txt
+b.TXT
+src
+main.c
+--- Rename, Type
+    1 pierwszy
+--- Delete wzorcem
+src
+--- Delete niepustej szuflady
+RAM:Kopia  Not Deleted: Directory not empty
+rc 10
+Kopia usunięta
+pierwszy
+89
+Version: could not find version information for 'NIEMA'
+rc 10

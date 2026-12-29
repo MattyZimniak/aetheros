@@ -1135,23 +1135,53 @@ static void settle_sound(void)
         unmute_sound();
 }
 
-/* S:Startup-Sequence in the AetherOS Shell; without a Shell yet (stage N0), list the devices */
-static pid_t start_startup(void)
+/* Run a program of SYS: with the console as its terminal (Ctrl+C reaches it) */
+static pid_t start_on_console(const char *path, char *const argv[])
 {
     pid_t pid = fork();
     if (pid != 0)
         return pid;
     setsid();
+    int fd = open("/dev/console", O_RDWR);
+    if (fd >= 0)
+    {
+        ioctl(fd, TIOCSCTTY, 1);
+        dup2(fd, 0);
+        dup2(fd, 1);
+        dup2(fd, 2);
+        if (fd > 2)
+            close(fd);
+    }
+    signal(SIGINT, SIG_DFL);
     if (chdir(SYSMNT "/SYS"))
         _exit(1);
     setenv("PATH", SYSMNT "/SYS/C:/bin", 1);
     setenv("HOME", SYSMNT "/SYS", 1);
-    if (!access(SYSMNT "/SYS/C/Shell", X_OK))
-        execl(SYSMNT "/SYS/C/Shell", "Shell", "S:Startup-Sequence", (char *)NULL);
-    if (!access(SYSMNT "/SYS/C/Assign", X_OK))
-        execl(SYSMNT "/SYS/C/Assign", "Assign", (char *)NULL);
-    say("brak C:Shell i C:Assign na SYS:");
+    setenv("TERM", "linux", 1);
+    execv(path, argv);
     _exit(127);
+}
+
+/* S:Startup-Sequence in the AetherOS Shell */
+static pid_t start_startup(void)
+{
+    static char *sh[] = { "Shell", "S:Startup-Sequence", NULL };
+    static char *as[] = { "Assign", NULL };
+    if (!access(SYSMNT "/SYS/C/Shell", X_OK))
+        return start_on_console(SYSMNT "/SYS/C/Shell", sh);
+    if (!access(SYSMNT "/SYS/C/Assign", X_OK))
+        return start_on_console(SYSMNT "/SYS/C/Assign", as);
+    say("brak C:Shell i C:Assign na SYS:");
+    return -1;
+}
+
+/* After the Startup-Sequence: a Shell on the console, started again when it ends (until N2 brings windows) */
+static pid_t start_console_shell(void)
+{
+    static char *sh[] = { "Shell", NULL };
+    if (access(SYSMNT "/SYS/C/Shell", X_OK))
+        return -1;
+    return start_on_console(SYSMNT "/SYS/C/Shell", sh);
 }
 
 int main(int argc, char **argv)
@@ -1199,6 +1229,7 @@ int main(int argc, char **argv)
 
     say("start S:Startup-Sequence");
     startup = start_startup();
+    pid_t console = -1;
 
     /* proces 1 sprząta zakończone procesy; koniec startu nie wyłącza komputera — robi to klawisz zasilania */
     for (;;)
@@ -1206,8 +1237,20 @@ int main(int argc, char **argv)
         int st;
         pid_t pid = waitpid(-1, &st, 0);
         if (pid < 0 && errno == ECHILD)
+        {
             pause();
-        else if (pid == startup)
+            continue;
+        }
+        if (pid == startup)
+        {
             say("Startup-Sequence zakończona (%d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            startup = -1;
+            console = start_console_shell();
+        }
+        else if (pid == console)
+        {
+            sleep(1);                  /* EndCLI: a new Shell, not a dead console */
+            console = start_console_shell();
+        }
     }
 }

@@ -24,7 +24,7 @@ BUSYBOX=${BUSYBOX:-$TOP/kernel-dl/bb/x/usr/bin/busybox}
 SDBOOT=${SDBOOT:-/usr/lib/systemd/boot/efi/systemd-bootx64.efi}
 case "$TARGET" in
     x280) CMDLINE=${CMDLINE:-"quiet loglevel=3 i915.fastboot=1 i915.enable_psr=0"} ;;
-    *)    CMDLINE=${CMDLINE:-"console=ttyS0 loglevel=4"} ;;
+    *)    CMDLINE=${CMDLINE:-"console=ttyS0 loglevel=4 aetheros.nolog=1"} ;;
 esac
 
 make -s -C "$TOP/userland"
@@ -98,7 +98,16 @@ mkdir -p "$S/C" "$S/S" "$S/L" "$S/Libs" "$S/Devs/DOSDrivers" "$S/Fonts" "$S/Loca
 cp "$U"/C/* "$S/C/"
 cat > "$S/S/Startup-Sequence" <<'EOS'
 ; AetherOS Startup-Sequence
-Assign
+FailAt 21
+Version
+Info
+If EXISTS S:User-Startup
+    Execute S:User-Startup
+EndIf
+EOS
+cat > "$S/S/Shell-Startup" <<'EOS'
+; AetherOS: run by every new Shell
+Prompt "%N.%S> "
 EOS
 printf 'AetherOS %s\n' "$VERSION" > "$S/S/Version"
 rm -f "$OUT/sys.img"

@@ -1206,7 +1206,13 @@ int main(int argc, char **argv)
         return rc;
     }
 
-    printf("AetherOS Shell\n");
+    {
+        /* every new interactive Shell runs S:Shell-Startup first (prompt, aliases) */
+        char host[AETHER_PATH_MAX];
+        if (aeth_resolve("S:Shell-Startup", ARF_EXISTING, host, sizeof(host)) == 0)
+            run_script("S:Shell-Startup", 1, (char *[]){ "S:Shell-Startup", NULL });
+    }
+    printf("AetherOS Shell %d\n", cli_num);
     char line[LINE_MAX_];
     for (;;)
     {

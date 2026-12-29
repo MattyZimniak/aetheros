@@ -5,7 +5,7 @@ Natywny, amigowy userland AetherOS na jądrze Linuksa. Czyste C (C11), `make`, l
 
 ```
 make          # build/libaether.a, build/libaether.so
-make test     # testy jednostkowe
+make test     # testy jednostkowe i skrypty Shella (tests/scripts/*, wynik porównany z *.expected)
 ```
 
 ## Programy
@@ -13,7 +13,8 @@ make test     # testy jednostkowe
 | Plik | Co robi |
 | --- | --- |
 | `init/aether-init.c` | proces 1: montowanie, partycje ext4 `AETHEROS_<NAZWA>` jako woluminy (SYS → „System”, WORK → „Work”), `Ram Disk:` (tmpfs), standardowe przypisania (`SYS:`, `C:`, `S:`, `LIBS:`, `ENV:` = `RAM:Env`, `ENVARC:`, `T:`…), klawisze laptopa, bateria, uśpienie, Wi-Fi (wpa_supplicant), DHCP (busybox udhcpc), start `S:Startup-Sequence` |
-| `c/Assign.c` | `C:Assign`: lista woluminów i przypisań albo `Assign NAZWA: katalog [ADD\|REMOVE]` |
+| `c/Shell.c` | `C:Shell`: interpreter AmigaDOS — skrypty (`.KEY`, `If`/`Else`/`EndIf`, `Skip`/`Lab`, `FailAt`, `Quit`), zmienne `$x` i `ENV:`, `` `polecenie` ``, aliasy, `>` `>>` `<`, `Run`, `Execute`, `Path`, `Prompt`; `S:Shell-Startup` przy każdym nowym Shellu |
+| `c/*.c` | polecenia `C:`: Assign, Avail, Copy, Date, Delete, Dir, Eval, Info, List, MakeDir, Rename, Status, Type, Version, Wait — szablony argumentów jak w AmigaOS 3.x |
 
 Obraz USB nowej architektury: `TARGET=qemu|x280 scripts/build-aether.sh` → `image-aether-$TARGET/aether-usb.img`
 (EFI + `AETHEROS_SYS` + `AETHEROS_WORK`). Dziennik startu: `AetherOS/aetheros-boot.log` na partycji EFI.
@@ -22,6 +23,8 @@ Obraz USB nowej architektury: `TARGET=qemu|x280 scripts/build-aether.sh` → `im
 
 | Plik | Co daje |
 | --- | --- |
+| `lib/dos_readargs.c` | ReadArgs: argumenty według szablonu AmigaDOS (`FROM/M/A,TO/A,ALL/S`) |
+| `lib/dos_util.c` | wzorce AmigaDOS (`#?`, `?`, `(a\|b)`, `~`, `[a-z]`), daty i bity ochrony w stylu Amigi |
 | `include/aether/dos.h`, `lib/dos_path.c` | ścieżki AmigaDOS: woluminy, Assign (także wielokrotny), `/` = katalog wyżej, `:` = korzeń woluminu, nazwy bez względu na wielkość liter |
 | `include/aether/exec.h`, `lib/exec_ports.c` | zadania (wątki), 32 bity sygnałów, `Signal()`/`Wait()`, porty publiczne i prywatne, wiadomości przez kopię |
 

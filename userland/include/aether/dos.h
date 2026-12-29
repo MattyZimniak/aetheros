@@ -71,6 +71,19 @@ int aeth_readargs(const char *tmpl, intptr_t *array, int nitems, int argc, char 
 void aeth_freeargs(void);
 const char *aeth_fault(void);
 
+/*
+ * AmigaDOS patterns, compared without case:  ?  one character   #?  anything   #x  any number of x
+ * (a|b)  either   ~x  anything but x   [a-z]  a class   %  nothing   '  takes the next character literally.
+ */
+int aeth_is_wild(const char *pattern);
+int aeth_match(const char *pattern, const char *name);
+
+/* "Tuesday 29-Dec-26 16:10:02" parts, as the Amiga prints dates; buf at least 32 bytes */
+#include <time.h>
+void aeth_date(time_t t, char *day, char *date, char *tm);
+/* protection bits "----rwed" from a Linux mode (h s p a r w e d) */
+void aeth_protection(unsigned mode, char out[9]);
+
 /* Return codes, as AmigaDOS */
 #define RETURN_OK     0
 #define RETURN_WARN   5

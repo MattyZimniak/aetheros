@@ -36,7 +36,7 @@ $(BUILD)/libaether.so: $(LIBOBJ)
 	$(CC) -shared -Wl,-soname,libaether.so.0 -o $@ $^ $(LDFLAGS)
 
 # C: commands, linked statically with libaether for now
-$(BUILD)/C/%: c/%.c $(BUILD)/libaether.a
+$(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
 

@@ -1,0 +1,31 @@
+; polecenia plikowe
+MakeDir RAM:Projekt RAM:Projekt/src
+Echo "pierwszy" >RAM:Projekt/a.txt
+Echo "drugi" >RAM:Projekt/b.TXT
+Echo "kod" >RAM:Projekt/src/main.c
+Echo "--- Dir"
+Dir RAM:Projekt
+Echo "--- List #?.txt"
+List RAM:Projekt/#?.txt LFORMAT "%N %L"
+Echo "--- Copy ALL"
+Copy RAM:Projekt TO RAM:Kopia ALL QUIET
+List RAM:Kopia ALL QUICK NOHEAD
+Echo "--- Rename, Type"
+Rename RAM:Kopia/a.txt AS RAM:Kopia/nowa.txt
+Type RAM:Kopia/nowa.txt NUMBER
+Echo "--- Delete wzorcem"
+Delete RAM:Kopia/#?.txt QUIET
+List RAM:Kopia QUICK NOHEAD
+Echo "--- Delete niepustej szuflady"
+FailAt 21
+Delete RAM:Kopia QUIET
+Echo "rc $RC"
+Delete RAM:Kopia ALL QUIET
+If NOT EXISTS RAM:Kopia
+  Echo "Kopia usunięta"
+EndIf
+Copy RAM:Projekt/a.txt TO RAM:jeden.txt QUIET
+Type RAM:jeden.txt
+Eval 0x10 + #o10 + 'A LFORMAT "%N*N"
+Version NIEMA
+Echo "rc $RC"
