@@ -1,5 +1,6 @@
 /* AetherOS libaether — icon pictures, DualPNG (see aether/iconimage.h). SPDX-License-Identifier: GPL-3.0-or-later */
 #define _GNU_SOURCE
+#include <aether/amigaicon.h>
 #include <aether/appimage.h>
 #include <aether/graphics.h>
 #include <aether/iconimage.h>
@@ -61,10 +62,10 @@ static void scale_into(const unsigned char *src, int sw, int sh, uint32_t *dst, 
     }
 }
 
-/* The selected look made from the normal image, as GlowIcons draw it: the picture warmer and
- * brighter, in a golden glow that fades to orange away from its shape. */
-static const uint32_t glow_rgb[GLOW + 1] = { 0, 0xFFD470, 0xF5A838, 0xE07C20 };
-static const uint32_t glow_a[GLOW + 1] = { 0, 235, 150, 70 };
+/* The selected look made from the normal image, as GlowIcons draw it: the picture a little warmer
+ * and brighter, ringed by a solid yellow line and an orange one outside it (fading out). */
+static const uint32_t glow_rgb[GLOW + 1] = { 0, 0xFFEE00, 0xFF9900, 0xFF8800 };
+static const uint32_t glow_a[GLOW + 1] = { 0, 255, 230, 90 };
 
 static uint32_t *make_selected(const uint32_t *img, int w, int h)
 {
@@ -178,6 +179,110 @@ static size_t png_length(const unsigned char *d, size_t n)
     return 0;
 }
 
+/* an Amiga picture into a box_w×box_h canvas: centred; scaled down (nearest pixel, as icons are
+ * drawn crisp) only when bigger than the box */
+static uint32_t *fit_amiga(const struct aeth_icon_image *im, int box_w, int box_h)
+{
+    uint32_t *c = calloc((size_t)box_w * (size_t)box_h, 4);
+    if (!c)
+        return NULL;
+    int dw = im->w, dh = im->h;
+    if (dw > box_w || dh > box_h)
+    {
+        if ((long)im->w * box_h > (long)im->h * box_w)
+        {
+            dw = box_w;
+            dh = (int)((long)im->h * box_w / im->w);
+        }
+        else
+        {
+            dh = box_h;
+            dw = (int)((long)im->w * box_h / im->h);
+        }
+        if (dw < 1) dw = 1;
+        if (dh < 1) dh = 1;
+    }
+    int ox = (box_w - dw) / 2, oy = (box_h - dh) / 2;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++)
+            c[(oy + y) * box_w + ox + x] = im->argb[(y * im->h / dh) * im->w + x * im->w / dw];
+    return c;
+}
+
+/* the classic "complement" highlight: every pen XOR 3, the whole box (as Intuition draws it) */
+static uint32_t *complement_img(const uint32_t *img, int w, int h)
+{
+    uint32_t *c = malloc((size_t)w * (size_t)h * 4);
+    if (!c)
+        return NULL;
+    for (int i = 0; i < w * h; i++)
+    {
+        int pen = 0;
+        if (img[i] >> 24)
+            for (int k = 1; k < 4; k++)
+                if ((img[i] & 0xFFFFFF) == aeth_wb_pens[k])
+                    pen = k;
+        c[i] = 0xFF000000u | aeth_wb_pens[pen ^ 3];
+    }
+    return c;
+}
+
+int aeth_icon_from_diskobject(const struct aeth_diskobject *d, int box_w, int box_h, struct aeth_iconimg *out)
+{
+    memset(out, 0, sizeof(*out));
+    /* GlowIcons first (they are what 3.5+ shows), else the classic planar images */
+    const struct aeth_icon_image *im = d->glow[0].argb ? d->glow : d->classic;
+    if (!im[0].argb)
+        return -1;
+    if (box_w <= 0 || box_h <= 0)
+    {
+        /* its own size, as Workbench draws icons (room for a glow made here) */
+        int made_glow = !im[1].argb && im == d->glow;
+        box_w = im[0].w + (made_glow ? 2 * GLOW : 0);
+        box_h = im[0].h + (made_glow ? 2 * GLOW : 0);
+        if (box_w > 256) box_w = 256;
+        if (box_h > 256) box_h = 256;
+    }
+    out->w = box_w;
+    out->h = box_h;
+    out->img[0] = fit_amiga(&im[0], box_w, box_h);
+    if (!out->img[0])
+        return -1;
+    if (im[1].argb)
+    {
+        out->img[1] = fit_amiga(&im[1], box_w, box_h);
+        out->real_selected = 1;
+    }
+    else if (im == d->classic && d->highlight == HL_COMPLEMENT)
+    {
+        /* complement covers the image's own rectangle only */
+        struct aeth_icon_image tmp = im[0];
+        tmp.argb = complement_img(im[0].argb, im[0].w, im[0].h);
+        if (tmp.argb)
+            out->img[1] = fit_amiga(&tmp, box_w, box_h);
+        free(tmp.argb);
+    }
+    else if (im == d->classic && d->highlight != HL_COMPLEMENT)
+    {
+        out->img[1] = malloc((size_t)box_w * (size_t)box_h * 4);
+        if (out->img[1])
+            memcpy(out->img[1], out->img[0], (size_t)box_w * (size_t)box_h * 4);
+    }
+    else
+    {
+        /* a GlowIcon with one image: the glow made here, kept to the icon's colours */
+        uint32_t *g = make_selected(out->img[0], box_w, box_h);
+        out->img[1] = g ? aeth_icon_to_glow(g, box_w, box_h, PEN_BACKGROUND) : NULL;
+        free(g);
+    }
+    if (!out->img[1])
+    {
+        aeth_icon_free(out);
+        return -1;
+    }
+    return 0;
+}
+
 int aeth_icon_from_info(const char *infopath, int box_w, int box_h, struct aeth_iconimg *out)
 {
     memset(out, 0, sizeof(*out));
@@ -204,16 +309,28 @@ int aeth_icon_from_info(const char *infopath, int box_w, int box_h, struct aeth_
         n += r;
     }
     fclose(f);
-    size_t first = d ? png_length(d, n) : 0;
     int rc = -1;
+    size_t first = d ? png_length(d, n) : 0;
+    if (first && (box_w <= 0 || box_h <= 0))
+    {
+        /* its own size: the PNG's, with room for a glow, up to 256 */
+        int pw = 0, ph = 0, comp;
+        if (stbi_info_from_memory(d, (int)first, &pw, &ph, &comp))
+        {
+            box_w = pw + 2 * GLOW;
+            box_h = ph + 2 * GLOW;
+        }
+        if (box_w <= 2 * GLOW || box_w > 256) box_w = 256;
+        if (box_h <= 2 * GLOW || box_h > 256) box_h = 256;
+    }
     if (first)
     {
+        /* PNG icons (OS4, DualPNG): a second PNG after the first is the selected image */
         out->img[0] = decode_fit(d, first, box_w, box_h);
         if (out->img[0])
         {
             out->w = box_w;
             out->h = box_h;
-            /* DualPNG: the selected image follows the first */
             size_t second = png_length(d + first, n - first);
             if (second)
                 out->img[1] = decode_fit(d + first, second, box_w, box_h);
@@ -221,6 +338,16 @@ int aeth_icon_from_info(const char *infopath, int box_w, int box_h, struct aeth_
             if (!out->img[1])
                 out->img[1] = make_selected(out->img[0], box_w, box_h);
             rc = out->img[1] ? 0 : -1;
+        }
+    }
+    else if (d)
+    {
+        /* the Amiga's own: DiskObject with GlowIcons or classic images */
+        struct aeth_diskobject dob;
+        if (aeth_diskobject_parse(d, n, &dob) == 0)
+        {
+            rc = aeth_icon_from_diskobject(&dob, box_w, box_h, out);
+            aeth_diskobject_free(&dob);
         }
     }
     free(d);
@@ -239,6 +366,18 @@ int aeth_icon_from_appimage(const char *path, int box_w, int box_h, struct aeth_
         return -1;
     int rc = strcmp(kind, "png") ? -1 : aeth_icon_from_data(d, n, box_w, box_h, out);
     free(d);
+    /* shown as a GlowIcon would be: up to 256 colours, one transparent pen */
+    for (int i = 0; !rc && i < 2; i++)
+    {
+        uint32_t *g = aeth_icon_to_glow(out->img[i], out->w, out->h, PEN_BACKGROUND);
+        if (!g)
+        {
+            aeth_icon_free(out);
+            return -1;
+        }
+        free(out->img[i]);
+        out->img[i] = g;
+    }
     return rc;
 }
 

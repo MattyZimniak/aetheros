@@ -268,6 +268,21 @@ static struct AIntuiMessage *to_imsg(const struct dmsg *m)
     return &cur;
 }
 
+/* CHANGEWINDOW always comes: it keeps the window's place on the screen up to date; the program
+ * sees it only when it asked for it */
+static int wanted(const struct dmsg *m)
+{
+    if (m->e != IDCMP_CHANGEWINDOW)
+        return 1;
+    struct AWindow *w = by_id(m->win);
+    if (w && sscanf(m->text, "%d %d", &w->LeftEdge, &w->TopEdge) != 2)
+    {
+        w->LeftEdge = m->b;
+        w->TopEdge = m->c;
+    }
+    return w && (w->IDCMP & IDCMP_CHANGEWINDOW);
+}
+
 static struct AIntuiMessage *next(int block)
 {
     for (;;)
@@ -276,7 +291,7 @@ static struct AIntuiMessage *next(int block)
         {
             struct dmsg m = queue[qhead];
             qhead = (qhead + 1) % QUEUE;
-            if (m.type == DM_EVENT)
+            if (m.type == DM_EVENT && wanted(&m))
                 return to_imsg(&m);
             continue;
         }
@@ -298,7 +313,7 @@ static struct AIntuiMessage *next(int block)
         }
         if (fd >= 0)
             close(fd);
-        if (m.type == DM_EVENT)
+        if (m.type == DM_EVENT && wanted(&m))
             return to_imsg(&m);
     }
 }

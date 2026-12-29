@@ -381,7 +381,15 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
 /* CHANGEWINDOW: where the inside is now on the screen */
 static void changed_window(struct win *w)
 {
-    event(w, IDCMP_CHANGEWINDOW, 0, 0, w->x + b_left(w), w->y + b_top(w), NULL);
+    /* sent whatever the window asked for: libaether keeps LeftEdge/TopEdge with it */
+    if (!w)
+        return;
+    uint32_t keep = w->idcmp;
+    w->idcmp |= IDCMP_CHANGEWINDOW;
+    char outer[32];
+    snprintf(outer, sizeof(outer), "%d %d", w->x, w->y);      /* the frame's corner, as Window->LeftEdge */
+    event(w, IDCMP_CHANGEWINDOW, 0, 0, w->x + b_left(w), w->y + b_top(w), outer);
+    w->idcmp = keep;
 }
 
 /* MENUPICK, with the picked item's flags now (check marks) in d */

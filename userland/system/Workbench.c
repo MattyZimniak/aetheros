@@ -11,6 +11,7 @@
 #include <aether/dos.h>
 #include <aether/filetype.h>
 #include <aether/iconimage.h>
+#include <aether/amigaicon.h>
 #include <aether/appimage.h>
 #include <aether/gadtools.h>
 #include <aether/intuition.h>
@@ -50,7 +51,9 @@ struct icon
     time_t mtime;
     mode_t mode;
     struct aeth_filetype ft;   /* what the file is: its icon and default tool */
-    const struct aeth_iconimg *pic;   /* a true-colour picture (DualPNG .info, AppImage), else drawn */
+    const struct aeth_iconimg *pic;   /* a picture from NAME.info (GlowIcons, classic, PNG) or an AppImage, else drawn */
+    int32_t snap_x, snap_y;           /* the snapshot position from NAME.info, NO_ICON_POSITION when none */
+    char deftool[256];                /* a project's default tool from NAME.info */
 };
 
 struct wbwin
@@ -64,6 +67,8 @@ struct wbwin
     int    scroll, content_h;
     int    show_all, by_name;
     int    wd;                      /* inotify */
+    int    cleaned;                 /* Clean Up: snapshot positions ignored until the next Snapshot */
+    int    cw, ih;                  /* the grid: cell width, the tallest picture */
 };
 
 static struct wbwin *wins[MAXWIN];
@@ -84,11 +89,13 @@ struct piccache
     off_t size;
     int ok;
     struct aeth_iconimg img;
+    int32_t sx, sy;
+    char tool[256];
 };
 static struct piccache *pics;
 static int npics;
 
-static const struct aeth_iconimg *picture_for(const char *path, const char *info, const struct stat *st, int appimage)
+static struct piccache *picture_for(const char *path, const char *info, const struct stat *st, int appimage)
 {
     struct stat ist;
     int has_info = stat(info, &ist) == 0 && ist.st_size > 8;
@@ -99,7 +106,7 @@ static const struct aeth_iconimg *picture_for(const char *path, const char *info
         if (!strcmp(pics[i].path, path))
         {
             if (pics[i].mtime == st->st_mtime && pics[i].size == st->st_size && pics[i].info_mtime == im)
-                return pics[i].ok ? &pics[i].img : NULL;
+                return &pics[i];
             aeth_icon_free(&pics[i].img);
             pics[i] = pics[--npics];
             break;
@@ -117,9 +124,26 @@ static const struct aeth_iconimg *picture_for(const char *path, const char *info
     c->mtime = st->st_mtime;
     c->size = st->st_size;
     c->info_mtime = im;
-    c->ok = (has_info && aeth_icon_from_info(info, ICON_W, ICON_H, &c->img) == 0) ||
-            (appimage && aeth_icon_from_appimage(path, ICON_W, ICON_H, &c->img) == 0);
-    return c->ok ? &c->img : NULL;
+    c->sx = c->sy = NO_ICON_POSITION;
+    if (has_info)
+    {
+        /* the Amiga's own icon: pictures, position, default tool */
+        struct aeth_diskobject dob;
+        if (aeth_diskobject_read(info, &dob) == 0)
+        {
+            c->ok = aeth_icon_from_diskobject(&dob, 0, 0, &c->img) == 0;
+            c->sx = dob.x;
+            c->sy = dob.y;
+            if (dob.default_tool)
+                snprintf(c->tool, sizeof(c->tool), "%s", dob.default_tool);
+            aeth_diskobject_free(&dob);
+        }
+        else
+            c->ok = aeth_icon_from_info(info, 0, 0, &c->img) == 0;   /* PNG icons */
+    }
+    if (!c->ok && appimage)
+        c->ok = aeth_icon_from_appimage(path, 46, 46, &c->img) == 0;
+    return c;
 }
 
 /* ------------------------------------------------------------------ menus */
@@ -130,6 +154,7 @@ enum
     M_NEWDRAWER, M_PARENT, M_CLOSE, M_UPDATE, M_SELALL, M_CLEANUP, M_SHOW_ICONS, M_SHOW_ALL, M_VIEW_ICON, M_VIEW_NAME,
     M_OPEN, M_EDIT, M_COPY, M_RENAME, M_INFO, M_DELETE,
     M_SHELL, M_PREFS,
+    M_SNAPSHOT, M_UNSNAPSHOT, M_SNAP_WINDOW, M_SNAP_ALL,
 };
 #define UD(x) ((void *)(intptr_t)(x))
 
@@ -148,6 +173,9 @@ static const struct ANewMenu wbmenu[] = {
     { NM_ITEM, "Uaktualnij", NULL, 0, 0, UD(M_UPDATE) },
     { NM_ITEM, "Zaznacz wszystko", "A", 0, 0, UD(M_SELALL) },
     { NM_ITEM, "Uporządkuj", ".", 0, 0, UD(M_CLEANUP) },
+    { NM_ITEM, "Zapamiętaj położenie", NULL, 0, 0, NULL },
+    { NM_SUB, "Okno", NULL, 0, 0, UD(M_SNAP_WINDOW) },
+    { NM_SUB, "Wszystko", NULL, 0, 0, UD(M_SNAP_ALL) },
     { NM_ITEM, "Pokaż", NULL, 0, 0, NULL },
     { NM_SUB, "Tylko ikony", NULL, CHECKIT, 2, UD(M_SHOW_ICONS) },
     { NM_SUB, "Wszystkie pliki", NULL, CHECKIT | CHECKED, 1, UD(M_SHOW_ALL) },
@@ -160,10 +188,12 @@ static const struct ANewMenu wbmenu[] = {
     { NM_ITEM, "Kopiuj", "C", 0, 0, UD(M_COPY) },
     { NM_ITEM, "Zmień nazwę…", "R", 0, 0, UD(M_RENAME) },
     { NM_ITEM, "Informacje…", "I", 0, 0, UD(M_INFO) },
+    { NM_ITEM, "Zapamiętaj położenie", "S", 0, 0, UD(M_SNAPSHOT) },
+    { NM_ITEM, "Zapomnij położenie", "U", 0, 0, UD(M_UNSNAPSHOT) },
     { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, "Usuń…", "D", 0, 0, UD(M_DELETE) },
     { NM_TITLE, "Narzędzia", NULL, 0, 0, NULL },
-    { NM_ITEM, "Nowy Shell", "S", 0, 0, UD(M_SHELL) },
+    { NM_ITEM, "Nowy Shell", NULL, 0, 0, UD(M_SHELL) },
     { NM_ITEM, "Ustawienia (Prefs)", NULL, 0, 0, UD(M_PREFS) },
     { NM_END, NULL, NULL, 0, 0, NULL },
 };
@@ -361,9 +391,14 @@ static int cmp_icons(const void *a, const void *b)
     return strcasecmp(x->name, y->name);
 }
 
-static int cell_h(void)
+/* icons keep their own size, as on the Amiga; drawn ones are ICON_W×ICON_H */
+static int icon_w(const struct icon *ic) { return ic->pic ? ic->pic->w : ICON_W; }
+static int icon_h(const struct icon *ic) { return ic->pic ? ic->pic->h : ICON_H; }
+
+static int cell_w(const struct wbwin *ww) { return ww && ww->cw ? ww->cw : CELL_W; }
+static int cell_h(const struct wbwin *ww)
 {
-    return ICON_H + font->height + 10;
+    return (ww && ww->ih ? ww->ih : ICON_H) + font->height + 10;
 }
 
 static int row_h(void)
@@ -374,6 +409,15 @@ static int row_h(void)
 static void layout(struct wbwin *ww)
 {
     int W = ww->w->Width;
+    ww->cw = CELL_W;
+    ww->ih = ICON_H;
+    for (int i = 0; i < ww->n; i++)
+    {
+        if (icon_w(&ww->icons[i]) + 8 > ww->cw)
+            ww->cw = icon_w(&ww->icons[i]) + 8;
+        if (icon_h(&ww->icons[i]) > ww->ih)
+            ww->ih = icon_h(&ww->icons[i]);
+    }
     if (ww->by_name)
     {
         for (int i = 0; i < ww->n; i++)
@@ -387,25 +431,58 @@ static void layout(struct wbwin *ww)
     if (ww->backdrop)
     {
         /* volumes in a column at the right, from the top, as Workbench places them */
-        int col = 0, row = 0, rows = (ww->w->Height - 8) / cell_h();
+        int col = 0, row = 0, rows = (ww->w->Height - 8) / cell_h(ww);
         if (rows < 1) rows = 1;
         for (int i = 0; i < ww->n; i++)
         {
-            ww->icons[i].x = W - (col + 1) * CELL_W - 8;
-            ww->icons[i].y = 8 + row * cell_h();
+            ww->icons[i].x = W - (col + 1) * ww->cw - 8;
+            ww->icons[i].y = 8 + row * cell_h(ww);
             if (++row >= rows) { row = 0; col++; }
         }
         ww->content_h = ww->w->Height;
         return;
     }
-    int cols = (W - 8) / CELL_W;
+    /* snapshot icons where they were left; the others in the free cells, row by row */
+    int cols = (W - 8) / ww->cw;
     if (cols < 1) cols = 1;
+    int bottom = 0, cell = 0;
     for (int i = 0; i < ww->n; i++)
     {
-        ww->icons[i].x = 8 + (i % cols) * CELL_W;
-        ww->icons[i].y = 6 + (i / cols) * cell_h();
+        struct icon *ic = &ww->icons[i];
+        if (ic->snap_x == NO_ICON_POSITION || ic->snap_y == NO_ICON_POSITION || ww->cleaned)
+            continue;
+        ic->x = ic->snap_x;
+        ic->y = ic->snap_y;
+        if (ic->y + cell_h(ww) > bottom)
+            bottom = ic->y + cell_h(ww);
     }
-    ww->content_h = 12 + ((ww->n + cols - 1) / cols) * cell_h();
+    for (int i = 0; i < ww->n; i++)
+    {
+        struct icon *ic = &ww->icons[i];
+        if (!(ic->snap_x == NO_ICON_POSITION || ic->snap_y == NO_ICON_POSITION || ww->cleaned))
+            continue;
+        for (;; cell++)
+        {
+            int x = 8 + (cell % cols) * ww->cw, y = 6 + (cell / cols) * cell_h(ww), free_ = 1;
+            for (int k = 0; k < ww->n && free_; k++)
+            {
+                struct icon *o = &ww->icons[k];
+                if (o->snap_x == NO_ICON_POSITION || o->snap_y == NO_ICON_POSITION || ww->cleaned)
+                    continue;
+                free_ = !(o->x < x + ww->cw && x < o->x + ww->cw && o->y < y + cell_h(ww) && y < o->y + cell_h(ww));
+            }
+            if (free_)
+            {
+                ic->x = x;
+                ic->y = y;
+                cell++;
+                break;
+            }
+        }
+        if (ic->y + cell_h(ww) > bottom)
+            bottom = ic->y + cell_h(ww);
+    }
+    ww->content_h = bottom + 6;
 }
 
 static int add_icon(struct wbwin *ww, const char *name, const char *host, int kind)
@@ -416,6 +493,7 @@ static int add_icon(struct wbwin *ww, const char *name, const char *host, int ki
     snprintf(ic->name, sizeof(ic->name), "%s", name);
     snprintf(ic->host, sizeof(ic->host), "%s", host);
     ic->kind = kind;
+    ic->snap_x = ic->snap_y = NO_ICON_POSITION;
     struct stat st;
     if (stat(host, &st) == 0)
     {
@@ -502,7 +580,16 @@ static void scan(struct wbwin *ww)
                 continue;
             add_icon(ww, e->d_name, p, kind);
             ww->icons[ww->n - 1].ft = ft;
-            ww->icons[ww->n - 1].pic = picture_for(p, info, &st, appimage);
+            struct icon *ni = &ww->icons[ww->n - 1];
+            struct piccache *pc = picture_for(p, info, &st, appimage);
+            ni->snap_x = ni->snap_y = NO_ICON_POSITION;
+            if (pc)
+            {
+                ni->pic = pc->ok ? &pc->img : NULL;
+                ni->snap_x = pc->sx;
+                ni->snap_y = pc->sy;
+                snprintf(ni->deftool, sizeof(ni->deftool), "%s", pc->tool);
+            }
         }
         if (d)
             closedir(d);
@@ -585,7 +672,10 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
         }
         return;
     }
-    int ix = ic->x + (CELL_W - ICON_W) / 2;
+    int iw = icon_w(ic), ih = icon_h(ic), cw = cell_w(ww);
+    /* pictures sit on the row's bottom line, labels in one line under them */
+    int ix = ic->x + (cw - iw) / 2;
+    y += ww->ih > ih ? ww->ih - ih : 0;
     if (ic->pic)
         aeth_icon_draw(rp, ic->pic, ic->selected, ix, y);   /* the second image when selected */
     else
@@ -595,12 +685,12 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
         else
             draw_image(rp, ic->kind, ix, y);
         if (ic->selected)
-            complement(rp, ix, y, ix + ICON_W - 1, y + ICON_H - 1);
+            complement(rp, ix, y, ix + iw - 1, y + ih - 1);
     }
     char label[300];
-    fit_label(ic->name, CELL_W - 6, label, sizeof(label));
+    fit_label(ic->name, cw - 6, label, sizeof(label));
     int tw = aeth_text_length(font, label, -1);
-    int tx = ic->x + (CELL_W - tw) / 2, ty = y + ICON_H + 3;
+    int tx = ic->x + (cw - tw) / 2, ty = y + ih + 3;
     /* labels on the backdrop: white with a black shadow would be MagicWB; 3.x draws them plain */
     rp->apen = ic->selected ? PEN_FILL : PEN_BACKGROUND;
     aeth_rect_fill(rp, tx - 2, ty, tx + tw + 1, ty + font->height);
@@ -623,7 +713,7 @@ static void redraw(struct wbwin *ww)
     for (int i = 0; i < ww->n; i++)
     {
         int y = ww->icons[i].y - ww->scroll;
-        if (y + cell_h() >= 0 && y < ww->w->Height)
+        if (y + cell_h(ww) >= 0 && y < ww->w->Height)
             draw_icon(ww, &ww->icons[i]);
     }
     if (!ww->backdrop && ww->content_h > ww->w->Height)
@@ -686,6 +776,16 @@ static struct wbwin *find_host(const char *host)
     return NULL;
 }
 
+/* the icon that keeps a drawer's window: DRAWER.info beside it, or Disk.info in a volume's root */
+static void drawer_info(const char *host, const char *apath, char *out, size_t len)
+{
+    size_t l = strlen(apath);
+    if (l && apath[l - 1] == ':')
+        snprintf(out, len, "%s/Disk.info", host);
+    else
+        snprintf(out, len, "%s.info", host);
+}
+
 static struct wbwin *open_drawer(const char *host, const char *apath)
 {
     struct wbwin *ww = find_host(host);
@@ -701,7 +801,28 @@ static struct wbwin *open_drawer(const char *host, const char *apath)
     snprintf(ww->apath, sizeof(ww->apath), "%s", apath);
     ww->show_all = 1;
     ww->wd = -1;
-    ww->w = aeth_open_window(-1, -1, 5 * CELL_W + 16, 2 * cell_h() + 24, apath, WFLG_STANDARD,
+    /* the window as its icon remembers it: place, size, Show and View (DrawerData) */
+    int wx = -1, wy = -1, wwid = 5 * CELL_W + 16, whei = 2 * cell_h(ww) + 24;
+    struct aeth_diskobject dob;
+    char info[AETHER_PATH_MAX + 16];
+    drawer_info(host, apath, info, sizeof(info));
+    if (aeth_diskobject_read(info, &dob) == 0)
+    {
+        if (dob.has_drawer && dob.dw_width > 40 && dob.dw_height > 20)
+        {
+            wx = dob.dw_left;
+            wy = dob.dw_top;
+            wwid = dob.dw_width;
+            whei = dob.dw_height;
+        }
+        if (dob.dd_flags & 1)
+            ww->show_all = 0;
+        if (dob.dd_flags & 2)
+            ww->show_all = 1;
+        ww->by_name = dob.dd_viewmodes >= 2;
+        aeth_diskobject_free(&dob);
+    }
+    ww->w = aeth_open_window(wx, wy, wwid, whei, apath, WFLG_STANDARD,
                              IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE |
                              IDCMP_CLOSEWINDOW);
     if (!ww->w)
@@ -792,6 +913,22 @@ static void amiga_child(const struct wbwin *ww, const char *name, char *out, siz
         snprintf(out, size, "%s/%s", ww->apath, name);
 }
 
+/* a default tool as Workbench finds it: an Amiga path, else by name in C:, SYS:Utilities, SYS:Tools */
+static int find_tool(const char *name, char *out, size_t len)
+{
+    if (strchr(name, ':') || strchr(name, '/'))
+        return sys_path(name, out, len);
+    static const char *dirs[] = { "C:", "SYS:Utilities/", "SYS:Tools/", "SYS:System/", "SYS:Prefs/" };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++)
+    {
+        char p[300];
+        snprintf(p, sizeof(p), "%s%s", dirs[i], name);
+        if (sys_path(p, out, len) == 0 && access(out, X_OK) == 0)
+            return 0;
+    }
+    return -1;
+}
+
 static void open_icon(struct wbwin *ww, struct icon *ic)
 {
     char apath[AETHER_PATH_MAX + 300];
@@ -829,8 +966,14 @@ static void open_icon(struct wbwin *ww, struct icon *ic)
     }
     default:
     {
-        /* the default tool of the file's type, with the file as its argument */
+        /* the project's own default tool (NAME.info), else the one of the file's type */
         char tool[AETHER_PATH_MAX];
+        if (ic->deftool[0] && find_tool(ic->deftool, tool, sizeof(tool)) == 0)
+        {
+            char *argv[] = { tool, apath, NULL };
+            spawn(ww->host, argv);
+            break;
+        }
         if (ic->ft.tool[0] && sys_path(ic->ft.tool, tool, sizeof(tool)) == 0)
         {
             char *argv[] = { tool, apath, NULL };
@@ -892,6 +1035,67 @@ static void run_c(const char *dir, char *const argv[])
     int st;
     if (pid > 0)
         waitpid(pid, &st, 0);
+}
+
+/* a drawn default icon as a classic image in d (selected by complement, as 3.x does) */
+static void drawn_icon(struct aeth_diskobject *d, int kind, int group)
+{
+    static uint32_t px[ICON_W * ICON_H];
+    const uint32_t key = 0x010203;
+    struct ARastPort rp;
+    for (int i = 0; i < ICON_W * ICON_H; i++)
+        px[i] = key;
+    aeth_init_rastport(&rp, px, ICON_W, ICON_H, ICON_W);
+    if (kind == I_PROJECT)
+        draw_project(&rp, group, 0, 0);
+    else
+        draw_image(&rp, kind, 0, 0);
+    d->classic[0].w = ICON_W;
+    d->classic[0].h = ICON_H;
+    d->classic[0].argb = malloc(sizeof(px));
+    if (d->classic[0].argb)
+        for (int i = 0; i < ICON_W * ICON_H; i++)
+            d->classic[0].argb[i] = px[i] == key || px[i] == PEN_BACKGROUND ? 0 : 0xFF000000u | px[i];
+}
+
+/* Snapshot / Unsnapshot: the position goes into NAME.info, as icon.library's PutDiskObject.
+ * An icon without a .info (an AppImage's, a drawn default one) gets one, as Workbench does. */
+static int snapshot_icon(struct wbwin *ww, struct icon *ic, int forget)
+{
+    if (ww->backdrop || ww->by_name)
+        return 0;
+    char info[AETHER_PATH_MAX + 8];
+    snprintf(info, sizeof(info), "%s.info", ic->host);
+    struct aeth_diskobject d;
+    if (aeth_diskobject_read(info, &d))
+    {
+        if (access(info, F_OK) == 0)
+            return -1;                       /* a PNG icon or something else: left alone */
+        if (forget)
+            return 0;
+        memset(&d, 0, sizeof(d));
+        d.type = ic->kind == I_DRAWER ? WBDRAWER : ic->kind == I_TOOL ? WBTOOL : WBPROJECT;
+        if (ic->pic)
+        {
+            /* the picture it shows now, kept as a GlowIcon */
+            d.glow[0].w = d.glow[1].w = ic->pic->w;
+            d.glow[0].h = d.glow[1].h = ic->pic->h;
+            d.glow[0].argb = aeth_icon_to_glow(ic->pic->img[0], ic->pic->w, ic->pic->h, PEN_BACKGROUND);
+            d.glow[1].argb = aeth_icon_to_glow(ic->pic->img[1], ic->pic->w, ic->pic->h, PEN_BACKGROUND);
+        }
+        else
+            drawn_icon(&d, ic->kind, ic->ft.group);
+    }
+    d.x = forget ? NO_ICON_POSITION : ic->x;
+    d.y = forget ? NO_ICON_POSITION : ic->y + 0;
+    int rc = aeth_diskobject_write(info, &d);
+    aeth_diskobject_free(&d);
+    if (rc == 0)
+    {
+        ic->snap_x = d.x;
+        ic->snap_y = d.y;
+    }
+    return rc;
 }
 
 static void info(struct wbwin *ww, struct icon *ic)
@@ -1031,6 +1235,7 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
             redraw(ww);
             break;
         case M_CLEANUP:
+            ww->cleaned = 1;
             layout(ww);
             ww->scroll = 0;
             redraw(ww);
@@ -1098,6 +1303,58 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
         case M_INFO:
             if ((ic = first_selected(&sw_)))
                 info(sw_, ic);
+            break;
+        case M_SNAPSHOT:
+        case M_UNSNAPSHOT:
+        case M_SNAP_ALL:
+        {
+            /* the selected icons (all of the window for Snapshot ▸ All) */
+            struct wbwin *t = what == M_SNAP_ALL ? ww : NULL;
+            if (!t)
+                first_selected(&t);
+            if (!t)
+                break;
+            int failed = 0;
+            for (int k = 0; k < t->n; k++)
+                if (what == M_SNAP_ALL || t->icons[k].selected)
+                    failed += snapshot_icon(t, &t->icons[k], what == M_UNSNAPSHOT) != 0;
+            t->cleaned = 0;
+            if (failed)
+                ag_easy_request("Workbench", "Nie wszystkie położenia dało się zapisać\n(ikony PNG lub brak zapisu).", "OK");
+            break;
+        }
+        case M_SNAP_WINDOW:
+            /* the window's place and size go into its drawer's icon */
+            if (!ww->backdrop)
+            {
+                char info[AETHER_PATH_MAX + 16];
+                drawer_info(ww->host, ww->apath, info, sizeof(info));
+                struct aeth_diskobject d;
+                int have = aeth_diskobject_read(info, &d) == 0;
+                if (!have && access(info, F_OK))
+                {
+                    /* no icon yet: Workbench makes the drawer's (or the disk's) one */
+                    memset(&d, 0, sizeof(d));
+                    size_t al = strlen(ww->apath);
+                    int disk = al && ww->apath[al - 1] == ':';
+                    d.type = disk ? WBDISK : WBDRAWER;
+                    d.x = d.y = NO_ICON_POSITION;
+                    drawn_icon(&d, disk ? I_DISK : I_DRAWER, 0);
+                    have = d.classic[0].argb != NULL;
+                }
+                if (have)
+                {
+                    d.has_drawer = 1;
+                    d.dw_left = ww->w->LeftEdge;
+                    d.dw_top = ww->w->TopEdge;
+                    d.dw_width = ww->w->Width;
+                    d.dw_height = ww->w->Height;
+                    d.dd_flags = ww->show_all ? 2 : 1;
+                    d.dd_viewmodes = ww->by_name ? 2 : 1;
+                    aeth_diskobject_write(info, &d);
+                    aeth_diskobject_free(&d);
+                }
+            }
             break;
         case M_DELETE:
             if ((ic = first_selected(&sw_)) && !sw_->backdrop)
@@ -1172,30 +1429,38 @@ static int alive(struct wbwin *ww)
 }
 
 /* the icon's picture for the display to draw at the pointer */
-static void start_drag(struct icon *ic)
+static void start_drag(struct wbwin *ww, struct icon *ic)
 {
-    static uint32_t px[ICON_W * ICON_H];
-    struct ARastPort rp;
-    const uint32_t key = 0x010203;
-    for (int i = 0; i < ICON_W * ICON_H; i++)
-        px[i] = key;
-    aeth_init_rastport(&rp, px, ICON_W, ICON_H, ICON_W);
+    /* the picture at its own size (the display takes up to 256×256) */
+    static uint32_t px[256 * 256];
+    int iw = icon_w(ic), ih = icon_h(ic);
+    if (iw > 256) iw = 256;
+    if (ih > 256) ih = 256;
     if (ic->pic)
-        memcpy(px, ic->pic->img[1], sizeof(px));          /* already ARGB: the selected image */
+    {
+        for (int y = 0; y < ih; y++)
+            memcpy(px + y * iw, ic->pic->img[1] + y * ic->pic->w, (size_t)iw * 4);   /* the selected image */
+    }
     else
     {
+        struct ARastPort rp;
+        const uint32_t key = 0x010203;
+        for (int i = 0; i < iw * ih; i++)
+            px[i] = key;
+        aeth_init_rastport(&rp, px, iw, ih, iw);
         if (ic->kind == I_PROJECT)
             draw_project(&rp, ic->ft.group, 0, 0);
         else
             draw_image(&rp, ic->kind, 0, 0);
-        for (int i = 0; i < ICON_W * ICON_H; i++)
+        for (int i = 0; i < iw * ih; i++)
             px[i] = px[i] == key ? 0 : (0xFF000000u | px[i]);
     }
-    int hx = drag.offx - (CELL_W - ICON_W) / 2, hy = drag.offy;
+    int hx = drag.offx - (cell_w(ww) - iw) / 2, hy = drag.offy - (ww->ih > ih ? ww->ih - ih : 0);
     if (hx < 0) hx = 0;
-    if (hx >= ICON_W) hx = ICON_W - 1;
-    if (hy >= ICON_H) hy = ICON_H - 1;
-    aeth_drag_image(px, ICON_W, ICON_H, hx, hy);
+    if (hy < 0) hy = 0;
+    if (hx >= iw) hx = iw - 1;
+    if (hy >= ih) hy = ih - 1;
+    aeth_drag_image(px, iw, ih, hx, hy);
     drag.active = 1;
 }
 
@@ -1309,9 +1574,10 @@ static struct icon *icon_at(struct wbwin *ww, int x, int y)
                 return ic;
             continue;
         }
-        int ix = ic->x + (CELL_W - ICON_W) / 2;
-        if ((x >= ix && x < ix + ICON_W && y >= ic->y && y < ic->y + ICON_H) ||
-            (x >= ic->x && x < ic->x + CELL_W && y >= ic->y + ICON_H && y < ic->y + ICON_H + font->height + 4))
+        int iw = icon_w(ic), ih = icon_h(ic), cw = cell_w(ww);
+        int ix = ic->x + (cw - iw) / 2, iy = ic->y + (ww->ih > ih ? ww->ih - ih : 0);
+        if ((x >= ix && x < ix + iw && y >= iy && y < iy + ih) ||
+            (x >= ic->x && x < ic->x + cw && y >= iy + ih && y < iy + ih + font->height + 4))
             return ic;
     }
     return NULL;
@@ -1377,7 +1643,7 @@ static int handle(struct AIntuiMessage *m)
         {
             struct icon *ic = alive(drag.from) ? by_name(drag.from, drag.name) : NULL;
             if (ic)
-                start_drag(ic);
+                start_drag(drag.from, ic);
             else
                 drag.pending = 0;
         }
@@ -1385,12 +1651,12 @@ static int handle(struct AIntuiMessage *m)
     case IDCMP_RAWKEY:
         if (m->Code == NM_WHEEL_UP || m->Code == NM_WHEEL_DOWN)
         {
-            ww->scroll += (m->Code == NM_WHEEL_UP ? -1 : 1) * cell_h() / 2;
+            ww->scroll += (m->Code == NM_WHEEL_UP ? -1 : 1) * cell_h(ww) / 2;
             redraw(ww);
         }
         else if (m->Code == KEY_PAGEDOWN || m->Code == KEY_PAGEUP)
         {
-            ww->scroll += (m->Code == KEY_PAGEUP ? -1 : 1) * (ww->w->Height - cell_h());
+            ww->scroll += (m->Code == KEY_PAGEUP ? -1 : 1) * (ww->w->Height - cell_h(ww));
             redraw(ww);
         }
         break;

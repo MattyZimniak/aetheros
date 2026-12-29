@@ -69,6 +69,7 @@ struct AWindow
 {
     int              id;
     int              Width, Height;    /* the inside, in pixels */
+    int              LeftEdge, TopEdge;  /* the frame's corner on the screen, as on the Amiga (kept by CHANGEWINDOW) */
     struct ARastPort rp;               /* draws into the inside */
     uint32_t         Flags, IDCMP;
     int              fd;               /* the shared buffer */

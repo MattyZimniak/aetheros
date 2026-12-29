@@ -25,6 +25,9 @@ struct aeth_iconimg
 int aeth_icon_from_data(const unsigned char *data, size_t len, int box_w, int box_h, struct aeth_iconimg *out);
 /* NAME.info as DualPNG: 0, or -1 when it is no PNG icon (an old-style or empty .info) */
 int aeth_icon_from_info(const char *infopath, int box_w, int box_h, struct aeth_iconimg *out);
+struct aeth_diskobject;
+/* the pictures of an Amiga icon already read (aether/amigaicon.h) */
+int aeth_icon_from_diskobject(const struct aeth_diskobject *dob, int box_w, int box_h, struct aeth_iconimg *out);
 /* the icon of an AppImage (its .DirIcon) */
 int aeth_icon_from_appimage(const char *path, int box_w, int box_h, struct aeth_iconimg *out);
 void aeth_icon_free(struct aeth_iconimg *ic);
