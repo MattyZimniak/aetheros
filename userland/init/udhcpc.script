@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+# AetherOS: DHCP for aether-init (busybox udhcpc). SPDX-License-Identifier: GPL-3.0-or-later
+case "$1" in
+deconfig)
+    /bin/busybox ip addr flush dev "$interface"
+    /bin/busybox ip link set "$interface" up
+    ;;
+bound|renew)
+    /bin/busybox ip addr flush dev "$interface"
+    /bin/busybox ip addr add "$ip/${mask:-24}" dev "$interface"
+    if [ -n "$router" ]; then
+        /bin/busybox ip route del default dev "$interface" 2>/dev/null
+        for r in $router; do /bin/busybox ip route add default via "$r" dev "$interface" && break; done
+    fi
+    : > /run/aether/resolv.conf
+    for d in $dns; do echo "nameserver $d" >> /run/aether/resolv.conf; done
+    [ -n "$domain" ] && echo "search $domain" >> /run/aether/resolv.conf
+    echo "$interface $ip" > /aether/RAM/Env/AetherOS-IP
+    ;;
+esac
+exit 0

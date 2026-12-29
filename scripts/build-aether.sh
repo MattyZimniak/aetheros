@@ -1,0 +1,135 @@
+#!/bin/sh
+# AetherOS (nowa architektura) — obraz USB: Kickstart.efi z aether-init + partycje ext4 SYS i Work.
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+#   TARGET=qemu|x280  OUT=katalog  scripts/build-aether.sh
+#
+# Wynik w OUT (domyślnie image-aether-$TARGET):
+#   Kickstart.efi      jądro Ubuntu + initramfs: aether-init jako proces 1, moduły, firmware, busybox (DHCP)
+#   sys.img            partycja AETHEROS_SYS (ext4, etykieta AETHEROS_SYS): C:, S:, Libs:, Prefs, Devs:
+#   aether-usb.img     GPT: EFI (FAT32 AETHEROS) + AETHEROS_SYS + AETHEROS_WORK
+set -eu
+
+TOP=$(cd "$(dirname "$0")/.." && pwd)
+TARGET=${TARGET:-qemu}
+OUT=${OUT:-$TOP/image-aether-$TARGET}
+VERSION=${VERSION:-0.1}
+SYS_MB=${SYS_MB:-256}
+WORK_MB=${WORK_MB:-512}
+ESP_MB=128
+KVER=${KVER:-6.8.0-155-generic}
+KMODS=${KMODS:-$TOP/kernel-dl/root/lib/modules}
+FWDIR=${FWDIR:-$TOP/kernel-dl/fw/root/lib/firmware}
+BUSYBOX=${BUSYBOX:-$TOP/kernel-dl/bb/x/usr/bin/busybox}
+SDBOOT=${SDBOOT:-/usr/lib/systemd/boot/efi/systemd-bootx64.efi}
+case "$TARGET" in
+    x280) CMDLINE=${CMDLINE:-"quiet loglevel=3 i915.fastboot=1 i915.enable_psr=0"} ;;
+    *)    CMDLINE=${CMDLINE:-"console=ttyS0 loglevel=4"} ;;
+esac
+
+make -s -C "$TOP/userland"
+U=$TOP/userland/build
+W=$(mktemp -d)
+trap 'rm -rf "$W"' EXIT
+mkdir -p "$OUT"
+
+# --- jądro
+if [ ! -f "$OUT/vmlinuz" ]; then
+    (cd "$W" && apt-get download "linux-image-$KVER" >/dev/null 2>&1 && dpkg-deb -x linux-image-*.deb k)
+    cp "$W"/k/boot/vmlinuz-* "$OUT/vmlinuz"
+fi
+
+# --- initramfs: aether-init, glibc, ALSA, busybox, moduły, firmware, wpa_supplicant
+I=$W/initrd
+mkdir -p "$I/etc/aether" "$I/etc/aetheros" "$I/bin" "$I/lib/x86_64-linux-gnu" "$I/lib64" \
+         "$I/proc" "$I/sys" "$I/dev" "$I/run" "$I/tmp" "$I/aether"
+cp "$U/init/aether-init" "$I/init"
+for l in libc.so.6 libm.so.6 libgcc_s.so.1 libasound.so.2; do cp -L "/lib/x86_64-linux-gnu/$l" "$I/lib/x86_64-linux-gnu/"; done
+cp -L /lib64/ld-linux-x86-64.so.2 "$I/lib64/"
+mkdir -p "$I/usr/share/alsa"
+cp -a /usr/share/alsa/alsa.conf /usr/share/alsa/cards /usr/share/alsa/pcm /usr/share/alsa/ctl "$I/usr/share/alsa/" 2>/dev/null || true
+printf 'pcm.!default {\n    type plug\n    slave.pcm "hw:0,0"\n}\nctl.!default {\n    type hw\n    card 0\n}\n' > "$I/etc/asound.conf"
+cp "$BUSYBOX" "$I/bin/busybox"
+cp "$TOP/userland/init/udhcpc.script" "$I/etc/aether/udhcpc.script"
+chmod 755 "$I/etc/aether/udhcpc.script"
+ln -s /run/aether/resolv.conf "$I/etc/resolv.conf"
+
+case "$TARGET" in
+    x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse iwlmvm ccm cmac aesni_intel libarc4 r8152 cdc_ether thinkpad_acpi"}
+          FW=${FW:-"iwlwifi-8265-36.ucode i915/kbl_dmc_ver1_04.bin regulatory.db regulatory.db.p7s"}
+          WIFI=1
+          SND_MODS="snd_hda_intel snd_hda_codec_realtek snd_hda_codec_hdmi" ;;
+    *)    MODS=${MODS:-"bochs psmouse xhci_pci usb_storage uas virtio_net"}
+          FW=""
+          WIFI=0
+          SND_MODS="snd_hda_intel snd_hda_codec_generic" ;;
+esac
+MODS="$MODS $SND_MODS nls_iso8859_1 ext4"
+for f in $FW; do
+    mkdir -p "$I/lib/firmware/$(dirname "$f")"
+    if [ -f "$FWDIR/$f.zst" ]; then zstd -qdc < "$FWDIR/$f.zst" > "$I/lib/firmware/$f"; else cp -L "$FWDIR/$f" "$I/lib/firmware/$f"; fi
+done
+if [ "$WIFI" = 1 ]; then
+    mkdir -p "$I/usr/sbin"
+    cp -L /usr/sbin/wpa_supplicant "$I/usr/sbin/"
+    ldd /usr/sbin/wpa_supplicant | awk '/=> \//{print $3}' | while read -r l; do cp -Ln "$l" "$I/lib/x86_64-linux-gnu/"; done
+fi
+: > "$I/etc/aetheros/modules"
+mkdir -p "$I/lib/modules"
+for m in $MODS; do
+    modprobe -d "$(dirname "$(dirname "$KMODS")")" -S "$KVER" --show-depends "$m" 2>/dev/null | awk '/^insmod/{print $2}'
+done | awk '!s[$0]++' | while read -r f; do
+    n=$(basename "$f" | sed 's/\.ko.*//')
+    case "$f" in *.zst) zstd -qdc "$f" > "$I/lib/modules/$n.ko" ;; *) cp "$f" "$I/lib/modules/$n.ko" ;; esac
+    echo "/lib/modules/$n.ko" >> "$I/etc/aetheros/modules"
+done
+(cd "$I" && find . | cpio -o -H newc --quiet | zstd -q -19 -T0) > "$OUT/initrd.img"
+
+ukify build --linux="$OUT/vmlinuz" --initrd="$OUT/initrd.img" --cmdline="$CMDLINE" \
+    --os-release="NAME=AetherOS
+ID=aetheros
+VERSION_ID=$VERSION
+PRETTY_NAME=AetherOS Kickstart $VERSION" --output="$OUT/Kickstart.efi" >/dev/null
+
+# --- partycja SYS: drzewo systemu Amigi
+S=$W/sys
+mkdir -p "$S/C" "$S/S" "$S/L" "$S/Libs" "$S/Devs/DOSDrivers" "$S/Fonts" "$S/Locale" "$S/Prefs/Env-Archive/Sys" \
+         "$S/System" "$S/Utilities" "$S/Tools"
+cp "$U"/C/* "$S/C/"
+cat > "$S/S/Startup-Sequence" <<'EOS'
+; AetherOS Startup-Sequence
+Assign
+EOS
+printf 'AetherOS %s\n' "$VERSION" > "$S/S/Version"
+rm -f "$OUT/sys.img"
+mke2fs -q -t ext4 -L AETHEROS_SYS -d "$S" "$OUT/sys.img" "${SYS_MB}M"
+rm -f "$OUT/work.img"
+mke2fs -q -t ext4 -L AETHEROS_WORK "$OUT/work.img" "${WORK_MB}M"
+
+# --- EFI
+rm -f "$OUT/esp.img"
+truncate -s ${ESP_MB}M "$OUT/esp.img"
+mkfs.vfat -F 32 -n AETHEROS "$OUT/esp.img" >/dev/null
+mmd -i "$OUT/esp.img" ::/EFI ::/EFI/BOOT ::/EFI/AetherOS ::/loader ::/loader/entries ::/AetherOS
+mcopy -i "$OUT/esp.img" "$SDBOOT" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$OUT/esp.img" "$OUT/Kickstart.efi" ::/EFI/AetherOS/Kickstart.efi
+printf 'default aetheros.conf\ntimeout 0\neditor no\nauto-entries no\n' > "$W/loader.conf"
+printf 'title AetherOS Kickstart %s\nefi /EFI/AetherOS/Kickstart.efi\n' "$VERSION" > "$W/aetheros.conf"
+mcopy -i "$OUT/esp.img" "$W/loader.conf" ::/loader/loader.conf
+mcopy -i "$OUT/esp.img" "$W/aetheros.conf" ::/loader/entries/aetheros.conf
+
+# --- GPT
+IMG=$OUT/aether-usb.img
+rm -f "$IMG"
+truncate -s $((1 + ESP_MB + SYS_MB + WORK_MB + 1))M "$IMG"
+sfdisk -q "$IMG" <<EOF
+label: gpt
+start=2048, size=$((ESP_MB * 2048)), type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="EFI"
+start=$((2048 + ESP_MB * 2048)), size=$((SYS_MB * 2048)), type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="AETHEROS_SYS"
+start=$((2048 + (ESP_MB + SYS_MB) * 2048)), size=$((WORK_MB * 2048)), type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="AETHEROS_WORK"
+EOF
+dd if="$OUT/esp.img" of="$IMG" bs=1M seek=1 conv=notrunc status=none
+dd if="$OUT/sys.img" of="$IMG" bs=1M seek=$((1 + ESP_MB)) conv=notrunc status=none
+dd if="$OUT/work.img" of="$IMG" bs=1M seek=$((1 + ESP_MB + SYS_MB)) conv=notrunc status=none
+rm -f "$OUT/esp.img" "$OUT/work.img"
+ls -la "$IMG"

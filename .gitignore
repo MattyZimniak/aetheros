@@ -7,3 +7,4 @@ image-work/
 kernel-dl/
 image-*/
 userland/build/
+image-aether-*/

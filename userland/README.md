@@ -8,6 +8,16 @@ make          # build/libaether.a, build/libaether.so
 make test     # testy jednostkowe
 ```
 
+## Programy
+
+| Plik | Co robi |
+| --- | --- |
+| `init/aether-init.c` | proces 1: montowanie, partycje ext4 `AETHEROS_<NAZWA>` jako woluminy (SYS → „System”, WORK → „Work”), `Ram Disk:` (tmpfs), standardowe przypisania (`SYS:`, `C:`, `S:`, `LIBS:`, `ENV:` = `RAM:Env`, `ENVARC:`, `T:`…), klawisze laptopa, bateria, uśpienie, Wi-Fi (wpa_supplicant), DHCP (busybox udhcpc), start `S:Startup-Sequence` |
+| `c/Assign.c` | `C:Assign`: lista woluminów i przypisań albo `Assign NAZWA: katalog [ADD\|REMOVE]` |
+
+Obraz USB nowej architektury: `TARGET=qemu|x280 scripts/build-aether.sh` → `image-aether-$TARGET/aether-usb.img`
+(EFI + `AETHEROS_SYS` + `AETHEROS_WORK`). Dziennik startu: `AetherOS/aetheros-boot.log` na partycji EFI.
+
 ## libaether
 
 | Plik | Co daje |

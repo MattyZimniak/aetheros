@@ -15,7 +15,15 @@ LIBSRC  := $(wildcard lib/*.c)
 LIBOBJ  := $(LIBSRC:%.c=$(BUILD)/%.o)
 TESTS   := $(patsubst tests/%.c,$(BUILD)/tests/%,$(wildcard tests/*.c))
 
-all: $(BUILD)/libaether.a $(BUILD)/libaether.so
+CMDS    := $(patsubst c/%.c,$(BUILD)/C/%,$(wildcard c/*.c))
+PROGS   := $(BUILD)/init/aether-init $(CMDS)
+
+all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
+
+# process 1: static libaether, glibc from the initramfs
+$(BUILD)/init/aether-init: init/aether-init.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -std=gnu11 $< -o $@ $(BUILD)/libaether.a -ldl $(LDFLAGS)
 
 $(BUILD)/%.o: %.c $(wildcard include/aether/*.h)
 	@mkdir -p $(dir $@)
@@ -26,6 +34,11 @@ $(BUILD)/libaether.a: $(LIBOBJ)
 
 $(BUILD)/libaether.so: $(LIBOBJ)
 	$(CC) -shared -Wl,-soname,libaether.so.0 -o $@ $^ $(LDFLAGS)
+
+# C: commands, linked statically with libaether for now
+$(BUILD)/C/%: c/%.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
 
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
