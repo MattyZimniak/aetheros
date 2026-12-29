@@ -77,6 +77,9 @@ PY
 "$B/tests/apps_test" "$B" "$T" "$T/shots/apps"
 echo "apps: ok"
 
+"$B/tests/widget_test" "$T/shots/widget"
+echo "widget: ok"
+
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"
 if [ -n "$KEEP_SHOTS" ]; then cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; fi
