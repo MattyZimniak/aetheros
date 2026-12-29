@@ -1,5 +1,6 @@
 /*
- * AetherOS aether-display — screen output: DRM/KMS (hardware pointer), fbdev, or memory (tests).
+ * AetherOS aether-display — screen output: DRM/KMS (two buffers flipped on vertical blank, so
+ * nothing tears; hardware pointer), fbdev, or memory (tests).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #define _GNU_SOURCE
@@ -8,6 +9,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,9 +22,14 @@
 static struct
 {
     int fd;
-    uint32_t crtc, conn, fb_id, handle;
+    uint32_t crtc, conn, fb_id;          /* fb_id: the buffer on screen */
     drmModeModeInfo mode;
     size_t size;
+    /* double buffering: draw into the back one, flip on vertical blank */
+    uint32_t fb[2], handle[2];
+    uint32_t *map[2];
+    int pitch, front, flip_ok, flip_pending;
+    int sx0[2], sy0[2], sx1[2], sy1[2];  /* per buffer: what it has not got yet */
     /* pointer */
     uint32_t cur_handle;
     uint32_t *cur_map;
@@ -103,23 +110,32 @@ static int open_drm(struct output *o)
     if (drm.fd < 0 || !drm.crtc)
         return -1;
 
-    struct drm_mode_create_dumb cd = { .width = drm.mode.hdisplay, .height = drm.mode.vdisplay, .bpp = 32 };
-    if (drmIoctl(drm.fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd))
-        return -1;
-    drm.handle = cd.handle;
-    drm.size = cd.size;
-    if (drmModeAddFB(drm.fd, cd.width, cd.height, 24, 32, cd.pitch, cd.handle, &drm.fb_id))
-        return -1;
-    struct drm_mode_map_dumb md = { .handle = cd.handle };
-    if (drmIoctl(drm.fd, DRM_IOCTL_MODE_MAP_DUMB, &md))
-        return -1;
-    o->scan = mmap(NULL, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm.fd, (off_t)md.offset);
-    if (o->scan == MAP_FAILED)
-        return -1;
-    o->width = cd.width;
-    o->height = cd.height;
-    o->scan_stride = (int)(cd.pitch / 4);
-    memset(o->scan, 0, cd.size);
+    for (int b = 0; b < 2; b++)
+    {
+        struct drm_mode_create_dumb cd = { .width = drm.mode.hdisplay, .height = drm.mode.vdisplay, .bpp = 32 };
+        if (drmIoctl(drm.fd, DRM_IOCTL_MODE_CREATE_DUMB, &cd))
+            return -1;
+        drm.handle[b] = cd.handle;
+        drm.size = cd.size;
+        drm.pitch = (int)cd.pitch;
+        if (drmModeAddFB(drm.fd, cd.width, cd.height, 24, 32, cd.pitch, cd.handle, &drm.fb[b]))
+            return -1;
+        struct drm_mode_map_dumb md = { .handle = cd.handle };
+        if (drmIoctl(drm.fd, DRM_IOCTL_MODE_MAP_DUMB, &md))
+            return -1;
+        drm.map[b] = mmap(NULL, cd.size, PROT_READ | PROT_WRITE, MAP_SHARED, drm.fd, (off_t)md.offset);
+        if (drm.map[b] == MAP_FAILED)
+            return -1;
+        memset(drm.map[b], 0, cd.size);
+        drm.sx1[b] = drm.sy1[b] = 0;
+    }
+    drm.front = 0;
+    drm.fb_id = drm.fb[0];
+    drm.flip_ok = 1;
+    o->scan = drm.map[0];
+    o->width = drm.mode.hdisplay;
+    o->height = drm.mode.vdisplay;
+    o->scan_stride = drm.pitch / 4;
     if (drmModeSetCrtc(drm.fd, drm.crtc, drm.fb_id, 0, 0, &drm.conn, 1, &drm.mode))
     {
         fprintf(stderr, "aether-display: drmModeSetCrtc: %s\n", strerror(errno));
@@ -197,6 +213,43 @@ int out_open(struct output *o, const char *spec)
     return -1;
 }
 
+static void grow(int b, int x0, int y0, int x1, int y1)
+{
+    if (drm.sx1[b] <= drm.sx0[b] || drm.sy1[b] <= drm.sy0[b])
+    {
+        drm.sx0[b] = x0; drm.sy0[b] = y0; drm.sx1[b] = x1; drm.sy1[b] = y1;
+        return;
+    }
+    if (x0 < drm.sx0[b]) drm.sx0[b] = x0;
+    if (y0 < drm.sy0[b]) drm.sy0[b] = y0;
+    if (x1 > drm.sx1[b]) drm.sx1[b] = x1;
+    if (y1 > drm.sy1[b]) drm.sy1[b] = y1;
+}
+
+static void page_flipped(int fd, unsigned seq, unsigned sec, unsigned usec, void *data)
+{
+    drm.flip_pending = 0;
+}
+
+/* wait for the last flip, at most one frame and a bit */
+static void wait_flip(void)
+{
+    drmEventContext ev = { .version = 2, .page_flip_handler = page_flipped };
+    for (int tries = 0; drm.flip_pending && tries < 3; tries++)
+    {
+        struct pollfd p = { drm.fd, POLLIN, 0 };
+        if (poll(&p, 1, 40) > 0)
+            drmHandleEvent(drm.fd, &ev);
+    }
+    drm.flip_pending = 0;
+}
+
+static void copy_rect(uint32_t *dst, int dstride, const uint32_t *shadow, int width, int x0, int y0, int x1, int y1)
+{
+    for (int r = y0; r < y1; r++)
+        memcpy(dst + (size_t)r * dstride + x0, shadow + (size_t)r * width + x0, (size_t)(x1 - x0) * 4);
+}
+
 void out_flush(struct output *o, const uint32_t *shadow, int x, int y, int w, int h)
 {
     if (x < 0) { w += x; x = 0; }
@@ -205,14 +258,39 @@ void out_flush(struct output *o, const uint32_t *shadow, int x, int y, int w, in
     if (y + h > o->height) h = o->height - y;
     if (w <= 0 || h <= 0 || shadow == o->scan)
         return;
-    for (int r = 0; r < h; r++)
-        memcpy(o->scan + (size_t)(y + r) * o->scan_stride + x, shadow + (size_t)(y + r) * o->width + x, (size_t)w * 4);
-    if (drm.fd >= 0)
+    if (drm.fd < 0)
     {
-        /* drivers that need to be told (virtual GPUs, PSR panels) */
-        drmModeClip clip = { (unsigned short)x, (unsigned short)y, (unsigned short)(x + w), (unsigned short)(y + h) };
-        drmModeDirtyFB(drm.fd, drm.fb_id, &clip, 1);
+        copy_rect(o->scan, o->scan_stride, shadow, o->width, x, y, x + w, y + h);
+        return;
     }
+    if (drm.flip_ok)
+    {
+        wait_flip();
+        int back = 1 - drm.front;
+        /* both buffers miss this change; the back one gets it now, with what it missed before */
+        grow(0, x, y, x + w, y + h);
+        grow(1, x, y, x + w, y + h);
+        copy_rect(drm.map[back], drm.pitch / 4, shadow, o->width, drm.sx0[back], drm.sy0[back], drm.sx1[back], drm.sy1[back]);
+        drm.sx1[back] = drm.sx0[back];
+        if (drmModePageFlip(drm.fd, drm.crtc, drm.fb[back], DRM_MODE_PAGE_FLIP_EVENT, NULL) == 0)
+        {
+            drm.flip_pending = 1;
+            drm.front = back;
+            drm.fb_id = drm.fb[back];
+            o->scan = drm.map[back];
+            return;
+        }
+        /* the driver cannot flip: one buffer from now on */
+        drm.flip_ok = 0;
+        drmModeSetCrtc(drm.fd, drm.crtc, drm.fb[back], 0, 0, &drm.conn, 1, &drm.mode);
+        drm.front = back;
+        drm.fb_id = drm.fb[back];
+        o->scan = drm.map[back];
+    }
+    copy_rect(o->scan, o->scan_stride, shadow, o->width, x, y, x + w, y + h);
+    /* drivers that need to be told (virtual GPUs, PSR panels) */
+    drmModeClip clip = { (unsigned short)x, (unsigned short)y, (unsigned short)(x + w), (unsigned short)(y + h) };
+    drmModeDirtyFB(drm.fd, drm.fb_id, &clip, 1);
 }
 
 void out_cursor_image(struct output *o, const uint32_t *argb, int w, int h, int hotx, int hoty)
@@ -237,6 +315,7 @@ void out_resume(struct output *o)
 {
     if (drm.fd >= 0)
     {
+        drm.flip_pending = 0;
         drmModeSetCrtc(drm.fd, drm.crtc, drm.fb_id, 0, 0, &drm.conn, 1, &drm.mode);
         if (drm.cur_ok)
             drmModeSetCursor(drm.fd, drm.crtc, drm.cur_handle, 64, 64);

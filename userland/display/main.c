@@ -336,8 +336,10 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
 static int new_buffer(struct win *w, int iw, int ih)
 {
     size_t size = (size_t)iw * ih * 4;
-    int fd = memfd_create("aether-window", MFD_CLOEXEC);
-    if (fd < 0 || ftruncate(fd, (off_t)(size ? size : 4)) < 0)
+    /* sealed: the program cannot shrink the buffer under the display (no SIGBUS here) */
+    int fd = memfd_create("aether-window", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    if (fd < 0 || ftruncate(fd, (off_t)(size ? size : 4)) < 0 ||
+        fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
     {
         if (fd >= 0)
             close(fd);

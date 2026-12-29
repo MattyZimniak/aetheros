@@ -7,6 +7,8 @@
 #include <aether/dos.h>
 #include "display_proto.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -70,6 +72,11 @@ static struct AWindow *by_id(int id)
 static int map_buffer(struct AWindow *w, int fd, int width, int height)
 {
     size_t size = (size_t)width * height * 4;
+    struct stat st;
+    /* the buffer must be as big as the display says, and sealed against shrinking */
+    if (fstat(fd, &st) < 0 || (size_t)st.st_size < (size ? size : 4) ||
+        !(fcntl(fd, F_GET_SEALS) & F_SEAL_SHRINK))
+        return -1;
     void *p = mmap(NULL, size ? size : 4, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (p == MAP_FAILED)
         return -1;
