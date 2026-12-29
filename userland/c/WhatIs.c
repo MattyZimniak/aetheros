@@ -37,7 +37,10 @@ int main(int argc, char **argv)
         struct aeth_filetype t;
         aeth_filetype(host, &t);
         if (files[1] || a[1])
-            printf("%-24s ", files[i]);
+        {
+            cmd_pad(files[i], 28);
+            putchar(' ');
+        }
         if (a[1])
             printf("%s (%s, %s)%s%s\n", t.desc, t.name, aeth_filetype_group_name(t.group), t.tool[0] ? " → " : "", t.tool);
         else

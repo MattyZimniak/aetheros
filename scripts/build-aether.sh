@@ -28,6 +28,18 @@ case "$TARGET" in
     *)    CMDLINE=${CMDLINE:-"console=ttyS0 loglevel=4 aetheros.nolog=1"} ;;
 esac
 
+# --- what comes from Ubuntu's archive (once, into kernel-dl/): kernel modules, firmware, busybox
+fetch() {   # DIR PACKAGE...
+    d=$1; shift
+    mkdir -p "$d" && (cd "$d" && apt-get download "$@" >/dev/null 2>&1 && for p in *.deb; do dpkg-deb -x "$p" root; done)
+}
+[ -d "$KMODS/$KVER" ] || fetch "$TOP/kernel-dl" "linux-modules-$KVER" "linux-modules-extra-$KVER"
+[ -d "$FWDIR" ] || fetch "$TOP/kernel-dl/fw" linux-firmware-intel-wireless linux-firmware-intel-graphics wireless-regdb
+if [ ! -x "$BUSYBOX" ]; then
+    mkdir -p "$TOP/kernel-dl/bb" && (cd "$TOP/kernel-dl/bb" && apt-get download busybox-static >/dev/null 2>&1 &&
+        dpkg-deb -x busybox-static_*.deb x)
+fi
+
 make -s -C "$TOP/userland"
 U=$TOP/userland/build
 W=$(mktemp -d)

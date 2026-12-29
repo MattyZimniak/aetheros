@@ -1,10 +1,9 @@
+kernel-dl/
+image-*/
+userland/build/
+# z czasów AROS (lokalne katalogi, poza repozytorium)
 aros-src/
 extsrc/
 ports/
 build-*/
 image/
-image-work/
-kernel-dl/
-image-*/
-userland/build/
-image-aether-*/

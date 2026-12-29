@@ -57,3 +57,15 @@ Wygląd i zachowanie zostają amigowe, pod spodem obecne standardy Linuksa:
   i ENV:Sys/pointer.prefs. „Disable while typing” domyślnie wyłączone.
 - **udev:** systemd-udevd w initramfs z krótkim zestawem reguł.
 - **Tekst:** UTF-8 wszędzie (LANG=C.UTF-8, IUTF8 w terminalach, kolumny liczone w znakach).
+
+## N4 (29.12.2026)
+
+- AROS usunięty z repozytorium (łaty, skrypty budowy, opis M4/SMP); historia w git.
+  Obraz budują tylko `scripts/build-aether.sh` i `make -C userland`.
+- Zamiast dosłownego BOOPSI (TagItem, IPTR, Hook): widżety w C z tablicą funkcji klasy
+  (`include/aether/widget.h`) — dziedziczenie przez osadzanie struktur, typowane wartości, sygnały
+  i łącza, układ jak layout.gadget. GadTools zostaje jako prostszy zestaw.
+- Typy plików jak DataTypes/DefIcons: `DEVS:DataTypes/filetypes` (zawartość, potem nazwa).
+- Schowek w serwerze ekranu (memfd), przeciąganie z obrazem przy wskaźniku, zapytanie o okno
+  w punkcie ekranu.
+- Czas: strefa z `SYS:Locale/zoneinfo` przez `/etc/localtime` → `/run/aether/localtime`, SNTP.

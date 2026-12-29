@@ -3,7 +3,7 @@
 System w duchu AmigaOS 3.x na nowoczesnym PC: komputer startuje prosto do Workbencha — bez X11,
 bez pulpitu Linuksa, bez AROS. Pod spodem pracuje jądro Linuksa zapakowane jako **Kickstart**
 (`Kickstart.efi`), które obsługuje sprzęt; wszystko, co widzi użytkownik, jest nowe i pisane od zera:
-Shell, polecenia C:, woluminy i przypisania, okna, menu, gadżety, Workbench i Prefs.
+Shell, polecenia C:, woluminy i przypisania, okna, menu, widżety, Workbench, Prefs i programy.
 
 ![Workbench](docs/n3-workbench.png)
 
@@ -29,7 +29,7 @@ Szczegóły decyzji: [`docs/architektura.md`](docs/architektura.md).
 | N1 | Shell (skrypty, `If`/`Skip`, zmienne, przekierowania, `FailAt`) i polecenia C: | gotowe |
 | N2 | ekran: `aether-display` na DRM, okna z gadżetami 3.x, okno Shella (Console) | gotowe |
 | N3 | Workbench, menu, gadżety (gadtools), requestery, Prefs: Input, Font, Network | gotowe, test na X280 w toku |
-| N4 | codzienne używanie (MultiView, edytor, schowek, przeciąganie ikon, Time, Locale, Sound); usunięcie AROS | następny |
+| N4 | codzienne używanie: schowek, typy plików, Ed, MultiView, przeciąganie ikon, widżety z automatycznym układem, Prefs/Time; AROS usunięty | gotowe |
 | N5 | programy Linuksa w osobnym ekranie Wayland | |
 | N6 | 3D, emulator 68k | |
 | N7 | instalator, ISO | |
@@ -60,7 +60,27 @@ Szczegóły decyzji: [`docs/architektura.md`](docs/architektura.md).
 - **Gadżety** (`gadtools`): przycisk, checkbox, cycle, pole tekstowe (UTF-8, hasło pod kropkami),
   liczba, suwak, lista z przewijaniem, MX; requestery (pytanie z przyciskami, pytanie o tekst).
 
-### Prefs (N3)
+### Codzienne używanie (N4)
+
+- **Schowek** (w serwerze ekranu): Shell — zaznaczanie myszą, Amiga+C / Amiga+V, wklejanie środkowym
+  przyciskiem; pola tekstowe i Ed — to samo (hasła się nie kopiują).
+- **Typy plików** (jak DataTypes/DefIcons): rozpoznawanie po zawartości, potem po nazwie;
+  edytowalna lista `DEVS:DataTypes/filetypes` (obrazy, w tym IFF ILBM, moduły muzyczne MOD/MED/XM,
+  archiwa LhA/LZX/ZIP, obrazy dyskietek ADF/DMS, dokumenty, skrypty, programy Linuksa i Amigi…);
+  każdy typ ma ikonę i narzędzie domyślne. `C:WhatIs` mówi, czym jest plik.
+- **Ed** (`SYS:Tools/Ed`) — edytor tekstu: UTF-8, zaznaczanie myszą i Shiftem, schowek, cofanie,
+  szukanie i zamiana, idź do wiersza, auto-wcięcie, pozycja w pasku ekranu.
+- **MultiView** (`SYS:Utilities/MultiView`) — tekst oraz obrazy PNG, JPEG, GIF, BMP, PSD, TGA
+  i IFF ILBM (z EHB), dopasowane do okna.
+- **Przeciąganie ikon** w Workbenchu: w obrębie woluminu przenosi, między woluminami kopiuje;
+  upuszczenie na szufladę lub dysk, na program (otwiera nim plik), przestawianie ikon w oknie.
+- **Widżety** (`include/aether/widget.h`) — to, co BOOPSI i ReAction dają w 3.2, w zwykłym C:
+  klasy z tablicą funkcji i dziedziczeniem, sygnały i łącza wartości (suwak ↔ liczba bez kodu),
+  grupy z kolumną etykiet i ramkami, które same rozmieszczają okno dla każdej czcionki.
+- **Prefs/Time** — strefa czasowa (`SYS:Locale/zoneinfo`), data i godzina, czas z internetu (NTP)
+  przy starcie; zegar w pasku Workbencha.
+
+### Prefs (N3, N4)
 
 ![Prefs/Network](docs/n3-prefs-network.png)
 
@@ -70,6 +90,7 @@ Każdy z przyciskami **Zapisz** (ENVARC: — na stałe), **Użyj** (ENV: — do 
   stuknięcie = kliknięcie, przeciąganie stuknięciem, naturalne przewijanie, „wyłącz przy pisaniu”
   (domyślnie wyłączone), dla leworęcznych. Działa od razu.
 - **Font** — czcionka systemowa i ekranowa z podglądem (po ponownym uruchomieniu).
+- **Time** — strefa czasowa, data, godzina, NTP.
 - **Network** — Wi-Fi: sieci w pobliżu z siłą sygnału, stan i adres IP, sieć + hasło + ochrona
   (WPA/WPA2, WPA3, otwarta), zapisane sieci i „Zapomnij”. Hasło wpisuje użytkownik; plik
   `Sys/Wireless.prefs` ma prawa tylko dla roota, „Użyj” trzyma sieć wyłącznie w RAM.
@@ -128,15 +149,17 @@ na partycji EFI.
 | `userland/display` | `aether-display` — serwer ekranu, menu, wejście |
 | `userland/c` | Shell i polecenia C: |
 | `userland/system`, `userland/prefs` | Workbench, Console; Prefs |
+| `userland/tools`, `userland/utilities` | Ed; MultiView |
+| `userland/third_party` | stb_image (MIT / domena publiczna) |
 | `userland/tests` | testy |
-| `scripts/build-aether.sh` | obraz: Kickstart.efi, SYS, Work, EFI |
-| `patches/aros/`, `scripts/build-*.sh` (poza `build-aether.sh`) | stary obraz na AROS — tylko do porównań, zniknie w N4 |
+| `scripts/build-aether.sh` | obraz: Kickstart.efi, SYS, Work, EFI (pobiera też jądro, moduły i firmware z archiwum Ubuntu) |
+| `scripts/run-qemu.sh` | obraz QEMU w oknie |
 
 ## Licencja
 
-Nowy kod (userland, `aether-init`, `aether-display`, Workbench, Prefs): **GPL-3.0-or-later** —
-`LICENSE.GPL-3`. Starszy kod z etapu AROS: GPL-3.0-or-later OR APL-1.1 (`LICENSE.APL-1.1`), łaty
-w plikach AROS — APL 1.1; zniknie razem z AROS w N4.
+Cały kod AetherOS: **GPL-3.0-or-later** — `LICENSE.GPL-3`. AROS i jego łaty (APL 1.1) zostały
+usunięte z repozytorium w N4; zostały w historii git.
 Czcionki: DejaVu (licencja Bitstream Vera/DejaVu), Terminus (SIL OFL 1.1) — `userland/fonts/`.
+stb_image: MIT albo domena publiczna — `userland/third_party/stb/`.
 AmigaOS 3.2.3 jest wyłącznie wzorem: zachowanie odtwarzamy z dokumentacji, bez kopiowania kodu ani
 nagłówków NDK.
