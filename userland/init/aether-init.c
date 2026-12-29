@@ -1146,6 +1146,12 @@ static pid_t start_on_console(const char *path, char *const argv[])
     if (fd >= 0)
     {
         ioctl(fd, TIOCSCTTY, 1);
+        struct termios tio;
+        if (tcgetattr(fd, &tio) == 0)
+        {
+            tio.c_iflag |= IUTF8;             /* line editing by UTF-8 characters */
+            tcsetattr(fd, TCSANOW, &tio);
+        }
         dup2(fd, 0);
         dup2(fd, 1);
         dup2(fd, 2);
@@ -1158,6 +1164,7 @@ static pid_t start_on_console(const char *path, char *const argv[])
     setenv("PATH", SYSMNT "/SYS/C:/bin", 1);
     setenv("HOME", SYSMNT "/SYS", 1);
     setenv("TERM", "linux", 1);
+    setenv("LANG", "C.UTF-8", 1);
     execv(path, argv);
     _exit(127);
 }

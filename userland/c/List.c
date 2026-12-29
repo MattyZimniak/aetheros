@@ -107,12 +107,13 @@ static void list_dir(const char *host, const char *pat)
         {
             aeth_protection(st->st_mode, prot);
             aeth_date(st->st_mtime, NULL, d, t);
+            cmd_pad(ents[i].name, 24);
             if (isdir)
-                printf("%-24s %8s %s %s %s\n", ents[i].name, "Dir", prot, d, t);
+                printf(" %8s %s %s %s\n", "Dir", prot, d, t);
             else if (a[A_BLOCK])
-                printf("%-24s %8lld %s %s %s\n", ents[i].name, (long long)st->st_blocks / 2, prot, d, t);
+                printf(" %8lld %s %s %s\n", (long long)st->st_blocks / 2, prot, d, t);
             else
-                printf("%-24s %8lld %s %s %s\n", ents[i].name, (long long)st->st_size, prot, d, t);
+                printf(" %8lld %s %s %s\n", (long long)st->st_size, prot, d, t);
         }
         if (isdir)
             ndirs++;
@@ -171,7 +172,13 @@ int main(int argc, char **argv)
             char d[16], t[16], prot[9];
             aeth_date(st.st_mtime, NULL, d, t);
             aeth_protection(st.st_mode, prot);
-            printf("%-24s %8lld %s %s %s\n", strrchr(host, '/') + 1, (long long)st.st_size, prot, d, t);
+            if (a[A_LFORMAT])
+                lformat(ARG_STR(a[A_LFORMAT]), host, strrchr(host, '/') + 1, &st);
+            else
+            {
+                cmd_pad(strrchr(host, '/') + 1, 24);
+                printf(" %8lld %s %s %s\n", (long long)st.st_size, prot, d, t);
+            }
             nfiles++;
             nbytes += st.st_size;
             continue;

@@ -29,3 +29,6 @@ Type RAM:jeden.txt
 Eval 0x10 + #o10 + 'A LFORMAT "%N*N"
 Version NIEMA
 Echo "rc $RC"
+Echo "x" >RAM:Zażółć.txt
+List RAM:Zażółć.txt LFORMAT "[%N]"
+Dir RAM: 

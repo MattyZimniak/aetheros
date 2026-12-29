@@ -89,4 +89,23 @@ static inline void cmd_split(const char *apath, char *dir, size_t dsz, const cha
     }
 }
 
+
+/* Columns count characters, not bytes: file names are UTF-8 (Zażółć.txt is 10 wide, not 14). */
+static inline int cmd_width(const char *s)
+{
+    int n = 0;
+    for (; *s; s++)
+        if (((unsigned char)*s & 0xC0) != 0x80)
+            n++;
+    return n;
+}
+
+/* print s left-aligned in a field of `width` characters */
+static inline void cmd_pad(const char *s, int width)
+{
+    fputs(s, stdout);
+    for (int n = cmd_width(s); n < width; n++)
+        putchar(' ');
+}
+
 #endif

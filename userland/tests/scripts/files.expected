@@ -1,6 +1,6 @@
 --- Dir
      src (dir)
-  a.txt                             b.TXT                           
+  a.txt                             b.TXT
 --- List #?.txt
 a.txt 9
 b.TXT 6
@@ -21,3 +21,8 @@ pierwszy
 89
 Version: could not find version information for 'NIEMA'
 rc 10
+[Zażółć.txt]
+     Env (dir)
+     Projekt (dir)
+     T (dir)
+  jeden.txt                         Zażółć.txt

@@ -1200,7 +1200,13 @@ int main(int argc, char **argv)
     cli_register("Shell");
     atexit(cli_unregister);
 
-    if (argc >= 2)
+    /* Shell FROM script: the script first (the Initial CLI's Startup-Sequence), then interactive */
+    if (argc >= 3 && !strcasecmp(argv[1], "FROM"))
+    {
+        run_script(argv[2], argc - 2, argv + 2);
+        quit_req = -1;
+    }
+    else if (argc >= 2)
     {
         int rc = run_script(argv[1], argc - 1, argv + 1);
         return rc;

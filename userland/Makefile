@@ -16,9 +16,12 @@ LIBOBJ  := $(LIBSRC:%.c=$(BUILD)/%.o)
 TESTS   := $(patsubst tests/%.c,$(BUILD)/tests/%,$(wildcard tests/*.c))
 
 CMDS    := $(patsubst c/%.c,$(BUILD)/C/%,$(wildcard c/*.c))
-PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display
+SYSPROGS := $(patsubst system/%.c,$(BUILD)/System/%,$(wildcard system/*.c))
+PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS)
 
 DISPSRC := $(wildcard display/*.c)
+.DEFAULT_GOAL := all
+
 $(BUILD)/System/aether-display: $(DISPSRC) display/display.h lib/display_proto.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags libdrm) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs libdrm) $(LDFLAGS)
@@ -40,6 +43,11 @@ $(BUILD)/libaether.a: $(LIBOBJ)
 $(BUILD)/libaether.so: $(LIBOBJ)
 	$(CC) -shared -Wl,-soname,libaether.so.0 -o $@ $^ $(LDFLAGS)
 
+# SYS:System programs
+$(BUILD)/System/%: system/%.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
+
 # C: commands, linked statically with libaether for now
 $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
@@ -50,8 +58,9 @@ $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
-	@for t in $(filter-out %/mkvol,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $(filter-out %/mkvol %/display_demo %/console_test,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
 	@sh tests/run-shell-tests.sh
+	@BUILD=$(BUILD) sh tests/run-display-tests.sh
 
 clean:
 	rm -rf $(BUILD)

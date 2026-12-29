@@ -55,7 +55,7 @@ static int list(const char *host, const char *pat, int all, int dirs_only, int f
     for (int i = 0; i < n && !dirs_only && !cmd_break; i++)
         if (!ents[i].dir)
         {
-            printf("%*s  %-32s%s", indent, "", ents[i].name, (col & 1) ? "\n" : "");
+            printf("%*s  ", indent, ""); if (col & 1) printf("%s\n", ents[i].name); else cmd_pad(ents[i].name, 32);
             col++;
         }
     if (col & 1)
