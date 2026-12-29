@@ -83,6 +83,8 @@ static int grab_dx, grab_dy, size_w, size_h;
 static struct win *menu_win;
 static struct menustate mst = { -1, -1, -1 };
 static int mbx, mby, mbw, mbh;      /* the box drawn last */
+static uint32_t *drag_img;          /* an icon being dragged, drawn at the pointer */
+static int drag_w, drag_h, drag_hx, drag_hy;
 static char *clip;                  /* the clipboard */
 static size_t clip_len;
 
@@ -313,6 +315,26 @@ static void compose(void)
     }
     if (menu_win)
         menu_draw_box(menu_win->menu, &srp, font, &mst, &mbx, &mby, &mbw, &mbh);
+    if (drag_img)
+    {
+        /* the dragged icon, half transparent, as Workbench 3.x shows it */
+        int x0 = px - drag_hx, y0 = py - drag_hy;
+        for (int y = 0; y < drag_h; y++)
+        {
+            int sy = y0 + y;
+            if (sy < srp.cy0 || sy >= srp.cy1)
+                continue;
+            for (int x = 0; x < drag_w; x++)
+            {
+                int sx = x0 + x;
+                uint32_t c = drag_img[y * drag_w + x];
+                if (sx < srp.cx0 || sx >= srp.cx1 || !(c >> 24))
+                    continue;
+                uint32_t *d = &shadow[(size_t)sy * out.width + sx];
+                *d = (((*d & 0xFEFEFE) >> 1) + ((c & 0xFEFEFE) >> 1));
+            }
+        }
+    }
     if (!out.hw_cursor)
         draw_soft_pointer();
     aeth_set_clip(&srp, 0, 0, out.width, out.height);
@@ -349,7 +371,8 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
 {
     if (!w || !(w->idcmp & cls))
         return;
-    struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = cls, .f = code, .a = (int32_t)q, .b = mx, .c = my };
+    struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = cls, .f = code, .a = (int32_t)q, .b = mx, .c = my,
+                      .d = (int32_t)((uint32_t)px << 16 | ((uint32_t)py & 0xFFFF)) };
     if (text)
         snprintf(m.text, sizeof(m.text), "%s", text);
     send_msg(w->client, &m, -1);
@@ -604,6 +627,47 @@ static void client_msg(int ci)
             close(cfd);
         break;
     }
+    case DM_DRAG_IMAGE:
+        if (drag_img)
+            damage(px - drag_hx, py - drag_hy, drag_w, drag_h);
+        free(drag_img);
+        drag_img = NULL;
+        if (mfd >= 0 && m.a > 0 && m.b > 0 && m.a <= 256 && m.b <= 256)
+        {
+            size_t sz = (size_t)m.a * m.b * 4;
+            drag_img = malloc(sz);
+            if (pread(mfd, drag_img, sz, 0) == (ssize_t)sz)
+            {
+                drag_w = m.a;
+                drag_h = m.b;
+                drag_hx = m.c;
+                drag_hy = m.d;
+                damage(px - drag_hx, py - drag_hy, drag_w, drag_h);
+            }
+            else
+            {
+                free(drag_img);
+                drag_img = NULL;
+            }
+        }
+        break;
+    case DM_WIN_AT:
+    {
+        struct dmsg r = { .type = DM_WIN_AT_R, .win = 0 };
+        for (int i = nwins - 1; i >= 0; i--)
+        {
+            struct win *t = wins[i];
+            if (m.a >= t->x && m.b >= t->y && m.a < t->x + outer_w(t) && m.b < t->y + outer_h(t))
+            {
+                r.win = t->client == ci ? t->id : -1;
+                r.c = m.a - t->x - b_left(t);
+                r.d = m.b - t->y - b_top(t);
+                break;
+            }
+        }
+        send_msg(ci, &r, -1);
+        break;
+    }
     case DM_MENU_FLAGS:
         if (w && w->menu)
             menu_set_flags(w->menu, (uint32_t)m.a, (uint16_t)m.b);
@@ -761,6 +825,11 @@ static void pointer_to(int x, int y)
     {
         damage(px, py, ARROW_W, ARROW_H);
         damage(x, y, ARROW_W, ARROW_H);
+    }
+    if (drag_img)
+    {
+        damage(px - drag_hx, py - drag_hy, drag_w, drag_h);
+        damage(x - drag_hx, y - drag_hy, drag_w, drag_h);
     }
     px = x;
     py = y;

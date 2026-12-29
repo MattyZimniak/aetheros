@@ -11,6 +11,7 @@
 #include <linux/input-event-codes.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -75,6 +76,37 @@ int main(int argc, char **argv)
     key(KEY_LEFTMETA, 1); key(KEY_K, 1); key(KEY_K, 0); key(KEY_LEFTMETA, 0);
     usleep(300000);
     shot(argv[2], "5-zamknieta");
+    /* dragging: RAM:plik.txt from the Ram Disk drawer onto the Work disk icon (the same file
+     * system here, so it moves) */
+    {
+        int ch = 36 + f->height + 10;                 /* a cell: icon, label, gap */
+        int ram_y = bar + 8 + 2 * ch + 18;            /* the third volume */
+        click(ix, ram_y);
+        usleep(50000);
+        click(ix, ram_y);
+        usleep(500000);
+        shot(argv[2], "7-ram");
+        /* the drawer: the second cascade place (48, bar+36); its first icon */
+        int sx = 48 + 4 + 8 + 2 * 100 + 50, sy = bar + 36 + f->height + 6 + 6 + 18;
+        int tx = ix, ty = bar + 8 + ch + 18;          /* the Work icon */
+        mouse(sx, sy, 0);
+        mouse(sx, sy, 1);
+        for (int k = 1; k <= 10; k++)
+            mouse(sx + (tx - sx) * k / 10, sy + (ty - sy) * k / 10, 1);
+        shot(argv[2], "8-ciagniecie");
+        mouse(tx, ty, 0);
+        usleep(500000);
+        shot(argv[2], "9-po");
+        char from[600], to[600];
+        snprintf(from, sizeof(from), "%s/ram/plik.txt", getenv("AETHER_RUN"));
+        snprintf(to, sizeof(to), "%s/work/plik.txt", getenv("AETHER_RUN"));
+        if (access(to, F_OK) || !access(from, F_OK))
+        {
+            fprintf(stderr, "wb: dragging did not move RAM:plik.txt to Work:\n");
+            kill(wb, SIGKILL);
+            return 4;
+        }
+    }
     /* Amiga+Q: the requester, Return answers "Zakończ" */
     key(KEY_LEFTMETA, 1); key(KEY_Q, 1); key(KEY_Q, 0); key(KEY_LEFTMETA, 0);
     usleep(400000);

@@ -256,6 +256,11 @@ static struct AIntuiMessage *to_imsg(const struct dmsg *m)
     memcpy(cur.Text, m->text, sizeof(cur.Text) - 1);
     if (cur.Class == IDCMP_MENUPICK)
         cur.MenuFlags = (uint16_t)m->d;
+    else
+    {
+        cur.ScreenX = (int)((uint32_t)m->d >> 16);
+        cur.ScreenY = (int)((uint32_t)m->d & 0xFFFF);
+    }
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     cur.Seconds = (uint32_t)ts.tv_sec;
@@ -449,4 +454,34 @@ char *aeth_clip_get(size_t *len)
     if (fd >= 0)
         close(fd);
     return t;
+}
+
+/* ------------------------------------------------------------------ dragging */
+
+int aeth_drag_image(const uint32_t *argb, int w, int h, int hotx, int hoty)
+{
+    struct dmsg m = { .type = DM_DRAG_IMAGE, .a = argb ? w : 0, .b = argb ? h : 0, .c = hotx, .d = hoty };
+    if (!argb)
+        return send_dmsg(&m);
+    int fd = memfd_create("aether-drag", MFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    size_t sz = (size_t)w * h * 4;
+    int rc = write(fd, argb, sz) == (ssize_t)sz ? send_dmsg_fd(&m, fd) : -1;
+    close(fd);
+    return rc;
+}
+
+struct AWindow *aeth_window_at(int sx, int sy, int *lx, int *ly, int *other)
+{
+    struct dmsg m = { .type = DM_WIN_AT, .a = sx, .b = sy };
+    if (other)
+        *other = 0;
+    if (send_dmsg(&m) < 0 || wait_reply(DM_WIN_AT_R, &m, NULL) < 0)
+        return NULL;
+    if (m.win == -1 && other)
+        *other = 1;
+    if (lx) *lx = m.c;
+    if (ly) *ly = m.d;
+    return m.win > 0 ? by_id(m.win) : NULL;
 }

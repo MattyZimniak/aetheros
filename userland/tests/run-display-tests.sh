@@ -20,7 +20,7 @@ for a in SYS:System C:System/C FONTS:System/Fonts S:System/S; do
 done
 "$B/System/aether-display" mem:960x600 2>"$T/display.log" &
 DPID=$!
-cleanup() { kill $DPID 2>/dev/null; wait $DPID 2>/dev/null; }
+cleanup() { kill $DPID 2>/dev/null; wait $DPID 2>/dev/null; [ -n "$KEEP_SHOTS" ] && cp "$T"/shots/*.ppm "$KEEP_SHOTS"/ 2>/dev/null; true; }
 trap cleanup EXIT
 i=0; while [ ! -S "$AETHER_RUN/display" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 
@@ -35,6 +35,7 @@ echo "gadget: ok"
 
 mkdir -p "$T/sys/System"
 cp "$B/System/Console" "$T/sys/System/"
+echo "do przeciągnięcia" > "$AETHER_RUN/ram/plik.txt"
 "$B/tests/wb_test" "$B/System/Workbench" "$T/shots/wb"
 echo "workbench: ok"
 

@@ -25,13 +25,17 @@ enum
     DM_MENU_FLAGS,          /* win, a = menu code, b = flags */
     DM_CLIP_SET,            /* a = length; with a memfd holding the text (UTF-8) */
     DM_CLIP_GET,            /* -> DM_CLIP */
+    DM_DRAG_IMAGE,          /* a,b = w,h (0 = none), c,d = hot spot; with a memfd of w*h ARGB pixels */
+    DM_WIN_AT,              /* a,b = screen x,y -> DM_WIN_AT_R */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */
     DM_SCREEN,              /* c,d = screen w,h */
-    DM_EVENT,               /* win, e = class, f = code, a = qualifier, b,c = mouse x,y, text = UTF-8 */
+    DM_EVENT,               /* win, e = class, f = code, a = qualifier, b,c = mouse x,y, text = UTF-8;
+                               d = the pointer on the screen, x << 16 | y (MENUPICK: the item's flags) */
     DM_NEWSIZE,             /* win, c,d = new inner w,h; with a new buffer fd */
     DM_CLIP,                /* a = length; with a memfd holding the clipboard (none when empty) */
+    DM_WIN_AT_R,            /* win = the client's window there (0: none, -1: another program's), c,d = inside */
 };
 
 struct dmsg

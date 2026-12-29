@@ -635,7 +635,7 @@ static struct wbwin *open_drawer(const char *host, const char *apath)
     ww->show_all = 1;
     ww->wd = -1;
     ww->w = aeth_open_window(-1, -1, 5 * CELL_W + 16, 2 * cell_h() + 24, apath, WFLG_STANDARD,
-                             IDCMP_MOUSEBUTTONS | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE |
+                             IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE |
                              IDCMP_CLOSEWINDOW);
     if (!ww->w)
     {
@@ -1056,6 +1056,154 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
     return 0;
 }
 
+static struct icon *icon_at(struct wbwin *ww, int x, int y);
+
+/* ------------------------------------------------------------------ dragging */
+
+static struct
+{
+    struct wbwin *from;
+    char  name[256];
+    int   sx, sy;              /* where the button went down, on the screen */
+    int   offx, offy;          /* the pointer inside the icon's cell */
+    int   pending, active;
+} drag;
+
+static struct icon *by_name(struct wbwin *ww, const char *name)
+{
+    for (int i = 0; ww && i < ww->n; i++)
+        if (!strcmp(ww->icons[i].name, name))
+            return &ww->icons[i];
+    return NULL;
+}
+
+static int alive(struct wbwin *ww)
+{
+    for (int i = 0; i < MAXWIN; i++)
+        if (wins[i] == ww)
+            return 1;
+    return 0;
+}
+
+/* the icon's picture for the display to draw at the pointer */
+static void start_drag(struct icon *ic)
+{
+    static uint32_t px[ICON_W * ICON_H];
+    struct ARastPort rp;
+    const uint32_t key = 0x010203;
+    for (int i = 0; i < ICON_W * ICON_H; i++)
+        px[i] = key;
+    aeth_init_rastport(&rp, px, ICON_W, ICON_H, ICON_W);
+    if (ic->kind == I_PROJECT)
+        draw_project(&rp, ic->ft.group, 0, 0);
+    else
+        draw_image(&rp, ic->kind, 0, 0);
+    for (int i = 0; i < ICON_W * ICON_H; i++)
+        px[i] = px[i] == key ? 0 : (0xFF000000u | px[i]);
+    int hx = drag.offx - (CELL_W - ICON_W) / 2, hy = drag.offy;
+    if (hx < 0) hx = 0;
+    if (hx >= ICON_W) hx = ICON_W - 1;
+    if (hy >= ICON_H) hy = ICON_H - 1;
+    aeth_drag_image(px, ICON_W, ICON_H, hx, hy);
+    drag.active = 1;
+}
+
+/* one file into a directory: moved on the same volume, copied to another (as Workbench does) */
+static int move_or_copy(const char *src, const char *name, const char *dir)
+{
+    char dst[AETHER_PATH_MAX * 2];
+    snprintf(dst, sizeof(dst), "%s/%s", dir, name);
+    if (!strcmp(src, dst))
+        return 0;
+    size_t sl = strlen(src);
+    if (!strncmp(dir, src, sl) && (dir[sl] == '/' || dir[sl] == 0))
+    {
+        ag_easy_request("Workbench", "Szuflady nie można włożyć do niej samej.", "OK");
+        return -1;
+    }
+    if (!access(dst, F_OK))
+    {
+        char msg[600];
+        snprintf(msg, sizeof(msg), "„%s” już jest w tym miejscu.\nNie przenoszę go.", name);
+        ag_easy_request("Workbench", msg, "OK");
+        return -1;
+    }
+    struct stat a, b;
+    if (stat(src, &a) == 0 && stat(dir, &b) == 0 && a.st_dev == b.st_dev)
+    {
+        if (rename(src, dst) == 0)
+            return 0;
+    }
+    char copy[AETHER_PATH_MAX];
+    if (sys_path("C:Copy", copy, sizeof(copy)) < 0)
+        return -1;
+    char *argv[] = { copy, (char *)src, "TO", dst, "ALL", "CLONE", "QUIET", NULL };
+    run_c(dir, argv);
+    return 0;
+}
+
+static void drop(struct AIntuiMessage *m)
+{
+    aeth_drag_image(NULL, 0, 0, 0, 0);
+    drag.active = drag.pending = 0;
+    struct wbwin *from = drag.from;
+    if (!alive(from))
+        return;
+    struct icon *src = by_name(from, drag.name);
+    if (!src)
+        return;
+    int lx, ly, other;
+    struct AWindow *w = aeth_window_at(m->ScreenX, m->ScreenY, &lx, &ly, &other);
+    struct wbwin *to = w ? find(w) : NULL;
+    if (!to)
+        return;                         /* another program's window, or nowhere */
+    struct icon *on = icon_at(to, lx, ly);
+    if (on == src)
+        on = NULL;
+    /* onto a program: open the file with it */
+    if (on && on->kind == I_TOOL && src->kind != I_DRAWER)
+    {
+        char ap[AETHER_PATH_MAX + 300];
+        amiga_child(from, src->name, ap, sizeof(ap));
+        char *argv[] = { on->host, ap, NULL };
+        spawn(to->host, argv);
+        return;
+    }
+    const char *dir = NULL;
+    if (on && (on->kind == I_DRAWER || on->kind == I_DISK || on->kind == I_RAM))
+        dir = on->host;
+    else if (to != from && !to->backdrop)
+        dir = to->host;
+    if (!dir)
+    {
+        /* the same window: the icon goes where it was dropped */
+        if (to == from && !to->by_name && !from->backdrop)
+        {
+            src->x = lx - drag.offx;
+            src->y = ly + to->scroll - drag.offy;
+            if (src->x < 0) src->x = 0;
+            if (src->y < 0) src->y = 0;
+            redraw(to);
+        }
+        return;
+    }
+    if (from->backdrop)
+        return;                         /* volumes stay where they are */
+    /* every selected icon of the window goes (the dragged one is selected) */
+    char names[64][256], hosts[64][AETHER_PATH_MAX];
+    int n = 0;
+    for (int i = 0; i < from->n && n < 64; i++)
+        if (from->icons[i].selected || &from->icons[i] == src)
+        {
+            snprintf(names[n], sizeof(names[0]), "%s", from->icons[i].name);
+            snprintf(hosts[n], sizeof(hosts[0]), "%s", from->icons[i].host);
+            n++;
+        }
+    for (int i = 0; i < n; i++)
+        if (move_or_copy(hosts[i], names[i], dir) < 0)
+            break;
+}
+
 /* ------------------------------------------------------------------ input */
 
 static struct icon *icon_at(struct wbwin *ww, int x, int y)
@@ -1095,6 +1243,13 @@ static int handle(struct AIntuiMessage *m)
     case IDCMP_MENUPICK:
         return menu(ww, m->Code, m->MenuFlags);
     case IDCMP_MOUSEBUTTONS:
+        if (m->Code == SELECTUP)
+        {
+            if (drag.active)
+                drop(m);
+            drag.pending = 0;
+            break;
+        }
         if (m->Code == SELECTDOWN)
         {
             struct icon *ic = icon_at(ww, m->MouseX, m->MouseY);
@@ -1105,16 +1260,35 @@ static int handle(struct AIntuiMessage *m)
                 open_icon(ww, ic);
                 break;
             }
-            if (!shift)
+            if (!shift && !(ic && ic->selected))
                 deselect_all();
             if (ic)
             {
                 ic->selected = shift ? !ic->selected : 1;
                 redraw(ww);
+                /* a drag may start here */
+                drag.from = ww;
+                snprintf(drag.name, sizeof(drag.name), "%s", ic->name);
+                drag.sx = m->ScreenX;
+                drag.sy = m->ScreenY;
+                drag.offx = m->MouseX - ic->x;
+                drag.offy = m->MouseY + ww->scroll - ic->y;
+                drag.pending = !ww->by_name;
             }
             last_icon = ic;
             last_s = m->Seconds;
             last_m = m->Micros;
+        }
+        break;
+    case IDCMP_MOUSEMOVE:
+        if (drag.pending && !drag.active &&
+            (abs(m->ScreenX - drag.sx) > 4 || abs(m->ScreenY - drag.sy) > 4))
+        {
+            struct icon *ic = alive(drag.from) ? by_name(drag.from, drag.name) : NULL;
+            if (ic)
+                start_drag(ic);
+            else
+                drag.pending = 0;
         }
         break;
     case IDCMP_RAWKEY:
@@ -1195,7 +1369,7 @@ int main(int argc, char **argv)
     snprintf(bd->apath, sizeof(bd->apath), "Workbench");
     int bar = font->height + 4;
     bd->w = aeth_open_window(0, bar, sw, sh - bar, "", WFLG_BACKDROP | WFLG_BORDERLESS | WFLG_ACTIVATE,
-                             IDCMP_MOUSEBUTTONS | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE);
+                             IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE);
     if (!bd->w)
         return 20;
     aeth_set_menu(bd->w, wbmenu);

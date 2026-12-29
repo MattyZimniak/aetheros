@@ -85,6 +85,7 @@ struct AIntuiMessage
     struct AWindow  *IDCMPWindow;
     uint32_t         Seconds, Micros;  /* when it arrived (for double clicks) */
     uint16_t         MenuFlags;        /* MENUPICK: the item's flags now (CHECKED) */
+    int              ScreenX, ScreenY; /* the pointer on the screen */
 };
 
 /* Menus, as GadTools' NewMenu: an array ending with NM_END. The display draws them in the
@@ -123,6 +124,11 @@ void  aeth_menu_flags(struct AWindow *w, uint32_t code, uint16_t flags); /* disa
 /* The clipboard (text, UTF-8), kept by the display: Amiga+C / Amiga+V in programs */
 int   aeth_clip_set(const char *text, size_t len);
 char *aeth_clip_get(size_t *len);                /* malloc'd, NULL when empty */
+
+/* Dragging between windows: a picture at the pointer (ARGB, alpha > 0 shows; NULL = none), and
+ * which of our windows is at a screen point (*other = 1: another program's window there) */
+int   aeth_drag_image(const uint32_t *argb, int w, int h, int hotx, int hoty);
+struct AWindow *aeth_window_at(int sx, int sy, int *lx, int *ly, int *other);
 
 /* two clicks close enough in time for a double click (Input prefs: 0.5 s) */
 int   aeth_double_click(uint32_t s1, uint32_t m1, uint32_t s2, uint32_t m2);
