@@ -1,0 +1,330 @@
+From e988cfb1898812d698f473ce5d7f66367fd7613f Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 01:57:08 +0100
+Subject: [PATCH] AetherOS: DH<n>: z /dev/aetheros przez hostdisk.device przy
+ starcie; Network prefs: Wi-Fi przez Linuksa; emul-handler jako ukryta
+ partycja Linuksa przy starcie z DH0
+
+---
+ arch/all-hosted/devs/hostdisk/automount.c     | 16 +++++++
+ arch/all-hosted/devs/hostdisk/mmakefile.src   |  4 ++
+ .../filesys/emul_handler/emul_handler.c       |  5 ++-
+ .../filesys/emul_handler/emul_init.c          | 24 ++++++++++-
+ arch/all-linux/bootstrap/aetheros_pid1.c      | 42 +++----------------
+ arch/all-linux/hostdisk/geometry.c            |  7 ++++
+ arch/all-unix/devs/hostdisk/hostdisk_host.h   |  8 ++++
+ workbench/prefs/network/prefsdata.c           | 22 ++++++++++
+ 8 files changed, 88 insertions(+), 40 deletions(-)
+
+diff --git a/arch/all-hosted/devs/hostdisk/automount.c b/arch/all-hosted/devs/hostdisk/automount.c
+index 570f5de8..ab017e3f 100644
+--- a/arch/all-hosted/devs/hostdisk/automount.c
++++ b/arch/all-hosted/devs/hostdisk/automount.c
+@@ -44,7 +44,11 @@ static int Automount(struct HostDiskBase *hdskBase)
+         if (Host_ProbeGeometry(hdskBase, unit, &dg) == 0)
+         {
+             struct DeviceNode *devnode;
++#ifdef AETHEROS_AUTOMOUNT
++            TEXT dosdevname[4] = "DH0";
++#else
+             TEXT dosdevname[4] = "HD0";
++#endif
+ 
+             if (!ExpansionBase)
+             {
+@@ -75,11 +79,20 @@ static int Automount(struct HostDiskBase *hdskBase)
+             pp[DE_LOWCYL       + 4] = 0;
+             pp[DE_HIGHCYL      + 4] = dg.dg_Cylinders - 1;
+             pp[DE_NUMBUFFERS   + 4] = 10;
++#ifdef AETHEROS_AUTOMOUNT
++            pp[DE_NUMBUFFERS   + 4] = 200;
++#endif
+             pp[DE_BUFMEMTYPE   + 4] = MEMF_PUBLIC;
+             pp[DE_MAXTRANSFER  + 4] = 0x00200000;
+             pp[DE_MASK         + 4] = -2; /* On Windows Host_Read() fails with ERROR_INVALID_PARAMETER on odd addresses */
++#ifdef AETHEROS_AUTOMOUNT
++            /* SFS, below EMU: - booting from DH0: only when asked for (bootdevice=DH0) */
++            pp[DE_BOOTPRI      + 4] = -5;
++            pp[DE_DOSTYPE      + 4] = AROS_MAKE_ID('S','F','S','\0');
++#else
+             pp[DE_BOOTPRI      + 4] = 0;
+             pp[DE_DOSTYPE      + 4] = AROS_MAKE_ID('D','O','S','\001');
++#endif
+             pp[DE_CONTROL      + 4] = 0;
+             pp[DE_BOOTBLOCKS   + 4] = 2;
+ 
+@@ -91,6 +104,9 @@ static int Automount(struct HostDiskBase *hdskBase)
+                 return FALSE;
+             }
+ 
++#ifdef AETHEROS_AUTOMOUNT
++            devnode->dn_StackSize = 32768;
++#endif
+             AddBootNode(pp[DE_BOOTPRI + 4], ADNF_STARTPROC, devnode, NULL);
+         }
+     }
+diff --git a/arch/all-hosted/devs/hostdisk/mmakefile.src b/arch/all-hosted/devs/hostdisk/mmakefile.src
+index ca757d37..9bc2470e 100644
+--- a/arch/all-hosted/devs/hostdisk/mmakefile.src
++++ b/arch/all-hosted/devs/hostdisk/mmakefile.src
+@@ -7,6 +7,10 @@ ifneq ($(FAMILY),)
+ USER_INCLUDES += -I$(SRCDIR)/arch/all-$(FAMILY)/devs/hostdisk
+ endif
+ USER_LDFLAGS	= -static
++# AetherOS: DH<n>: units with SFS from /dev/aetheros/dh<n> (see automount.c)
++ifeq ($(ARCH),linux)
++USER_CPPFLAGS += -DAETHEROS_AUTOMOUNT
++endif
+ 
+ %build_module mmake=workbench-devs-hostdisk \
+   modname=hostdisk modtype=device version=$(AROS_TARGET_PLATFORM) \
+diff --git a/arch/all-hosted/filesys/emul_handler/emul_handler.c b/arch/all-hosted/filesys/emul_handler/emul_handler.c
+index 7d78d9ba..710bf04f 100644
+--- a/arch/all-hosted/filesys/emul_handler/emul_handler.c
++++ b/arch/all-hosted/filesys/emul_handler/emul_handler.c
+@@ -634,8 +634,9 @@ static LONG disk_info(struct emulbase *emulbase, struct filehandle *fh, struct I
+ 
+ /*********************************************************************************************/
+ 
+-#define VOLNAME     "System"
+-#define VOLNAME_LEN  6
++#define VOLNAME     (aetheros_emu_offboot ? "Linux" : "System")
++#define VOLNAME_LEN  (aetheros_emu_offboot ? 5 : 6)
++extern int aetheros_emu_offboot;   /* emul_init.c */
+ 
+ static struct filehandle *new_volume(struct emulbase *emulbase, const char *path, struct MsgPort *mp, struct DosLibrary *DOSBase)
+ {
+diff --git a/arch/all-hosted/filesys/emul_handler/emul_init.c b/arch/all-hosted/filesys/emul_handler/emul_init.c
+index 15c78736..f84ba340 100644
+--- a/arch/all-hosted/filesys/emul_handler/emul_init.c
++++ b/arch/all-hosted/filesys/emul_handler/emul_init.c
+@@ -16,8 +16,12 @@
+ #include <proto/dos.h>
+ #include <proto/exec.h>
+ #include <proto/expansion.h>
++#include <proto/kernel.h>
++#include <aros/kernel.h>
+ 
+ #include "emul_intern.h"
++
++extern int aetheros_emu_offboot;
+ #include LC_LIBDEFS_FILE
+ 
+ #include <limits.h>
+@@ -44,6 +48,22 @@ static LONG startup(struct emulbase *emulbase)
+     if (!emulbase->mempool)
+         return FALSE;
+ 
++    /*
++     * AetherOS: when the system boots from an AROS partition (bootdevice=DH<n>), the host directory
++     * is the hidden Linux side: its volume is called Linux instead of System and it gets the
++     * lowest boot priority. (Wanderer leaves EMU: off the desktop, see hiddenvolumes.prefs.)
++     */
++    {
++        struct TagItem *tags = KrnGetBootInfo();
++        while (tags && tags->ti_Tag != TAG_DONE)
++        {
++            if (tags->ti_Tag == KRN_CmdLine && tags->ti_Data &&
++                strstr((const char *)tags->ti_Data, "bootdevice=DH"))
++                aetheros_emu_offboot = 1;
++            tags++;
++        }
++    }
++
+     /* Create a BootNode so we can boot from this device */
+     if ((ExpansionBase = OpenLibrary("expansion.library", 0)))
+     {
+@@ -57,7 +77,7 @@ static LONG startup(struct emulbase *emulbase)
+         /* .... */
+         pp[DE_BUFMEMTYPE + 4] = MEMF_PUBLIC;
+         pp[DE_MASK       + 4] = -1;
+-        pp[DE_BOOTPRI    + 4] = 0;
++        pp[DE_BOOTPRI    + 4] = aetheros_emu_offboot ? -128 : 0;
+         pp[DE_DOSTYPE    + 4] = AROS_MAKE_ID('E', 'M', 'U', 0);
+ 
+         dn = MakeDosNode(pp);
+@@ -81,6 +101,8 @@ ADD2INITLIB(startup, -10)
+ 
+ /*********************************************************************************************/
+ 
++int aetheros_emu_offboot;
++
+ static LONG cleanup(struct emulbase *emulbase)
+ {
+     if (emulbase->mempool)
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index 08ba2528..6422e3f7 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -166,11 +166,11 @@ static int mount_system(void)
+ }
+ 
+ /*
+- * Partycje AROS: partycja GPT o nazwie AETHEROS_<NAZWA> (np. AETHEROS_DH1) staje się urządzeniem DOS
+- * <NAZWA>: (DH1:) z systemem plików SFS, przez hostdisk.device. Proces 1 robi tylko to, czego AROS sam nie wie:
+- * stałe dowiązanie /dev/aetheros/<nazwa> do urządzenia Linuksa i mountlista z rozmiarem partycji
+- * w DEVS:DOSDrivers. Pusta partycja (zera na początku) dostaje znacznik S:AetherOS-Format-<NAZWA>,
+- * po którym S:AetherOS-Startup formatuje ją raz, przy pierwszym starcie.
++ * Partycje AROS: partycja GPT o nazwie AETHEROS_DH<n> staje się urządzeniem DOS DH<n>: z SFS. Proces 1
++ * robi tylko to, czego AROS sam nie wie: stałe dowiązanie /dev/aetheros/dh<n> do urządzenia Linuksa;
++ * hostdisk.device (moduł startowy AROS) zgłasza takie urządzenia przy starcie, więc SYS: może leżeć na DH0:.
++ * Pusta partycja (zera na początku) dostaje znacznik S:AetherOS-Format-DH<n>, po którym
++ * S:AetherOS-Startup formatuje ją raz (DH0: — instaluje na niej system).
+  */
+ static int read_sys(const char *dev, const char *file, char *out, size_t len)
+ {
+@@ -185,37 +185,6 @@ static int read_sys(const char *dev, const char *file, char *out, size_t len)
+     return n > 0;
+ }
+ 
+-static void write_mountlist(const char *name, const char *link, unsigned long long sectors)
+-{
+-    char path[300];
+-    snprintf(path, sizeof(path), SYSMNT "/AROS/Devs/DOSDrivers/%s", name);
+-    FILE *f = fopen(path, "w");
+-    if (!f)
+-    {
+-        say("nie mogę zapisać %s: %s", path, strerror(errno));
+-        return;
+-    }
+-    /* geometria LBA: jeden blok na cylinder; 2 bloki zarezerwowane (blok startowy) */
+-    fprintf(f, "/* %s: -- partycja AetherOS, opis tworzy proces 1 przy każdym starcie */\n"
+-               "FileSystem     = sfs-handler\n"
+-               "Device         = hostdisk.device\n"
+-               "Unit           = %s\n"
+-               "BlockSize      = 512\n"
+-               "Surfaces       = 1\n"
+-               "BlocksPerTrack = 1\n"
+-               "LowCyl         = 0\n"
+-               "HighCyl        = %llu\n"
+-               "Reserved       = 2\n"
+-               "Buffers        = 200\n"
+-               "MaxTransfer    = 0x200000\n"
+-               "Mask           = 0xFFFFFFFE\n"
+-               "DosType        = 0x53465300\n"
+-               "StackSize      = 32768\n"
+-               "Activate       = 1\n",
+-            name, link, sectors - 1);
+-    fclose(f);
+-}
+-
+ /* zapis na dysk najpóźniej po ok. 1 s: AROS nie ma jeszcze wyłączania przez przycisk zasilania,
+    a SFS zakłada, że zapisany blok jest na dysku */
+ static void write_sysctl(const char *path, const char *val)
+@@ -268,7 +237,6 @@ static void setup_partitions(void)
+             say("symlink %s: %s", link, strerror(errno));
+             continue;
+         }
+-        write_mountlist(name, link, sectors);
+ 
+         /* pusta partycja: znacznik dla pierwszego formatowania */
+         int fd = open(dev, O_RDONLY | O_CLOEXEC);
+diff --git a/arch/all-linux/hostdisk/geometry.c b/arch/all-linux/hostdisk/geometry.c
+index 50ed3447..899ae12c 100644
+--- a/arch/all-linux/hostdisk/geometry.c
++++ b/arch/all-linux/hostdisk/geometry.c
+@@ -90,6 +90,12 @@ ULONG Host_DeviceGeometry(int file, struct DriveGeometry *dg, struct HostDiskBas
+  */
+ static int deviceProbe(struct HostDiskBase *hdskBase)
+ {
++#ifdef AETHEROS_AUTOMOUNT
++    /* AetherOS: only the AROS partitions linked by the init process, never whole host disks */
++    hdskBase->DiskDevice = DISK_DEVICE;
++    hdskBase->unitBase   = DISK_BASE;
++    return TRUE;
++#else
+     struct stat64 st;
+     int res;
+ 
+@@ -102,6 +108,7 @@ static int deviceProbe(struct HostDiskBase *hdskBase)
+         hdskBase->DiskDevice = "/dev/sd%lc";
+ 
+     return TRUE;
++#endif
+ }
+ 
+ ADD2INITLIB(deviceProbe, 10);
+diff --git a/arch/all-unix/devs/hostdisk/hostdisk_host.h b/arch/all-unix/devs/hostdisk/hostdisk_host.h
+index d3b21549..0b814a5c 100644
+--- a/arch/all-unix/devs/hostdisk/hostdisk_host.h
++++ b/arch/all-unix/devs/hostdisk/hostdisk_host.h
+@@ -30,6 +30,14 @@ typedef int file_t;
+ 
+ #ifdef HOST_OS_linux
+ #define LIBC_NAME "libc.so.6"
++/*
++ * AetherOS: AROS partitions (GPT name AETHEROS_DH<n>) are linked by the init process as
++ * /dev/aetheros/dh<n>; hostdisk.device loaded at boot announces them as DH<n>: with SFS,
++ * so that SYS: can live on DH0:.
++ */
++#define DISK_DEVICE "/dev/aetheros/dh%ld"
++#define DISK_BASE   0
++#define AETHEROS_AUTOMOUNT
+ #else
+ #endif
+ 
+diff --git a/workbench/prefs/network/prefsdata.c b/workbench/prefs/network/prefsdata.c
+index 3df29fad..6a9d90b0 100644
+--- a/workbench/prefs/network/prefsdata.c
++++ b/workbench/prefs/network/prefsdata.c
+@@ -2,6 +2,12 @@
+     Copyright (C) 2009-2026, The AROS Development Team. All rights reserved.
+ */
+ 
++/*
++ * AetherOS (linux-x86_64 hosted only): Wi-Fi is joined by Linux (wpa_supplicant), which reads
++ * ENVARC:Sys/Wireless.prefs; AROS wireless drivers have no hardware access in hosted mode.
++ */
++#define AETHEROS_LINUX_WIFI
++
+ #include <proto/dos.h>
+ #include <proto/exec.h>
+ #include <proto/intuition.h>
+@@ -504,7 +510,11 @@ BOOL WriteNetworkPrefs(CONST_STRPTR  destdir)
+     CombinePath2P(filename, filenamelen, destdir, "WirelessAutoRun");
+     ConfFile = fopen(filename, "w");
+     if (!ConfFile) return FALSE;
++#ifdef AETHEROS_LINUX_WIFI
++    fprintf(ConfFile, "False");     /* AetherOS: no WirelessManager, Linux joins the network */
++#else
+     fprintf(ConfFile, "%s", (GetWirelessDevice() != NULL) ? "True" : "False");
++#endif
+     fclose(ConfFile);
+ 
+     if (GetWirelessDevice() != NULL)
+@@ -978,6 +988,10 @@ BOOL RestartStack()
+ 
+ BOOL StopWireless()
+ {
++#ifdef AETHEROS_LINUX_WIFI
++    /* AetherOS: Wi-Fi is run by Linux (wpa_supplicant), there is no WirelessManager to stop */
++    return TRUE;
++#endif
+     ULONG trycount = 0;
+ 
+     /* Shutdown */
+@@ -1002,6 +1016,10 @@ BOOL StopWireless()
+ 
+ BOOL StartWireless()
+ {
++#ifdef AETHEROS_LINUX_WIFI
++    /* AetherOS: Linux reads ENVARC:Sys/Wireless.prefs itself, see UseNetworkPrefs() */
++    return TRUE;
++#endif
+     ULONG trycount = 0;
+     TEXT command[80];
+ 
+@@ -1213,6 +1231,10 @@ enum ErrorCode UseNetworkPrefs()
+     if (!CopyDefaultConfiguration(PREFS_PATH_ENV)) return NOT_COPIED_FILES_ENV;
+     if (!WriteNetworkPrefs(PREFS_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+     if (!WriteWirelessPrefs(WIRELESS_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
++#ifdef AETHEROS_LINUX_WIFI
++    /* AetherOS: the Linux side only sees ENVARC:, so Use also hands the networks over */
++    if (!WriteWirelessPrefs(WIRELESS_PATH_ENVARC)) return NOT_SAVED_PREFS_ENV;
++#endif
+     if (!WriteMobilePrefs(MOBILEBB_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+     if (!RecursiveCreateDir(MOUNT_PATH_ENV)) return NOT_SAVED_PREFS_ENV;
+     if (!WriteMounts(MOUNT_PATH_ENV, PREFS_PATH_ENV))
+-- 
+2.43.0
+

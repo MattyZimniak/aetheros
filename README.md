@@ -42,6 +42,12 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   konfigurację w `/run` (pamięć, tylko root) i odświeża wpa_supplicant Linuksa; dziennik bez haseł
   w `aetheros-wifi.log`. Uwaga: plik ustawień leży na partycji systemu jawnym tekstem, jak w AROS.
   Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915.
+  W Prefs/Network „Użyj” też przekazuje sieci Linuksowi; nie wybiera się urządzenia Wi-Fi AROS (obraz ma tylko
+  `eth.device` — sterowniki kart AROS w trybie hosted zawieszały system). Tryb „ad-hoc” zostaw wyłączony.
+- **Partycje przy starcie.** `hostdisk.device` i `sfs-handler` są modułami startowymi AROS: urządzenia
+  `/dev/aetheros/dh<n>` (dowiązania od procesu 1) stają się DH<n>: już przy starcie, bez mountlist. Nigdy całe
+  dyski Linuksa. Instalacja SYS: na DH0: (partycja GPT `AETHEROS_DH0`) jest w `S:AetherOS-Startup`, ale start
+  z DH0: jeszcze nie działa (SFS jako urządzenie startowe pada) — obraz USB nie ma tej partycji.
 
 ## Budowa (Ubuntu 24.04)
 
