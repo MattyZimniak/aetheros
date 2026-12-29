@@ -33,6 +33,8 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   „Master” karty 0) oraz uśpienie po zamknięciu pokrywy albo Fn+4 (`/sys/power/state`). Obsługuje je ten sam
   proces co reset. `aetheros.sleep=freeze` usypia bez firmware (s2idle), `aetheros.sleep=off` wyłącza usypianie.
   X280: moduł `thinkpad_acpi`. W QEMU sprawdzona tylko głośność (QEMU nie wybudza ekranu po uśpieniu).
+  Stan baterii (co 15 s, „AC” przy zasilaczu) pokazuje pasek tytułu Wanderera — Linux zapisuje go
+  w `EMU:AetherOS-Battery`.
 - **M2.2 — dźwięk.** AHI gra przez `alsa.audio` (ALSA, bez PulseAudio/PipeWire) na pierwszej karcie
   (`/etc/asound.conf` w initramfs: `plug` → `hw:0,0`). Proces 1 czeka na kartę HD Audio i odcisza wyjścia
   (głośność 80%), karty są w dzienniku startu. W AROS zostają tylko tryby ALSA (sterowniki kart AROS nie mają

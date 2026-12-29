@@ -1,0 +1,184 @@
+From e165ab5e042417102028f5ff9a500703be3617d7 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 12:58:02 +0100
+Subject: [PATCH] AetherOS: stan baterii na pasku Wanderera
+ (EMU:AetherOS-Battery z /sys/class/power_supply)
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 89 +++++++++++++++++++++++-
+ workbench/system/Wanderer/wanderer.c     | 38 ++++++++++
+ 2 files changed, 124 insertions(+), 3 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index dd932261..f30940e3 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -600,6 +600,84 @@ out:
+ }
+ 
+ /* uśpienie w pamięci (S3 albo s2idle, jak ustawił Linux); AROS po wybudzeniu działa dalej */
++/*
++ * Bateria: stan dla paska tytułu Wanderera (EMU:AetherOS-Battery), co 15 s. Kilka baterii = średnia
++ * ważona pojemnością; „AC”, gdy zasilacz jest podłączony. Bez baterii pliku nie ma.
++ */
++static long read_long(const char *dir, const char *name)
++{
++    char path[300], buf[32];
++    FILE *f;
++    snprintf(path, sizeof(path), "/sys/class/power_supply/%s/%s", dir, name);
++    if (!(f = fopen(path, "r")))
++        return -1;
++    long v = fgets(buf, sizeof(buf), f) ? atol(buf) : -1;
++    fclose(f);
++    return v;
++}
++
++static void battery_update(void)
++{
++    DIR *d = opendir("/sys/class/power_supply");
++    struct dirent *e;
++    long now = 0, full = 0, capsum = 0, n = 0;
++    int ac = 0;
++    if (!d)
++        return;
++    while ((e = readdir(d)))
++    {
++        char path[300], type[32] = "";
++        FILE *f;
++        if (e->d_name[0] == '.')
++            continue;
++        snprintf(path, sizeof(path), "/sys/class/power_supply/%s/type", e->d_name);
++        if ((f = fopen(path, "r")))
++        {
++            if (!fgets(type, sizeof(type), f))
++                type[0] = 0;
++            fclose(f);
++        }
++        if (!strncmp(type, "Mains", 5) && read_long(e->d_name, "online") == 1)
++            ac = 1;
++        if (strncmp(type, "Battery", 7))
++            continue;
++        long cap = read_long(e->d_name, "capacity");
++        long en = read_long(e->d_name, "energy_now"), ef = read_long(e->d_name, "energy_full");
++        if (en < 0 || ef <= 0)
++        {
++            en = read_long(e->d_name, "charge_now");
++            ef = read_long(e->d_name, "charge_full");
++        }
++        if (en >= 0 && ef > 0)
++        {
++            now += en;
++            full += ef;
++        }
++        else if (cap >= 0)
++        {
++            capsum += cap;
++            n++;
++        }
++    }
++    closedir(d);
++
++    const char *file = SYSMNT "/AROS/AetherOS-Battery";
++    long pct = full > 0 ? (now * 100 + full / 2) / full : (n ? capsum / n : -1);
++    if (pct < 0)
++    {
++        unlink(file);
++        return;
++    }
++    if (pct > 100)
++        pct = 100;
++    FILE *f = fopen(SYSMNT "/AROS/AetherOS-Battery.new", "w");
++    if (!f)
++        return;
++    fprintf(f, "Battery %ld%%%s\n", pct, ac ? " AC" : "");
++    fclose(f);
++    rename(SYSMNT "/AROS/AetherOS-Battery.new", file);
++}
++
+ static void prepare_display(void);
+ 
+ static void suspend_now(void)
+@@ -649,11 +727,16 @@ static void system_keys_watcher(void)
+         else
+             close(fd);
+     }
+-    if (!n)
+-        _exit(0);
++    time_t last = 0;
+     for (;;)
+     {
+-        if (poll(fds, n, -1) <= 0)
++        time_t t = time(NULL);
++        if (t - last >= 15)
++        {
++            battery_update();
++            last = t;
++        }
++        if (poll(fds, n, 15000) <= 0)
+             continue;
+         for (int i = 0; i < n; i++)
+         {
+diff --git a/workbench/system/Wanderer/wanderer.c b/workbench/system/Wanderer/wanderer.c
+index 0625c145..715dfb00 100644
+--- a/workbench/system/Wanderer/wanderer.c
++++ b/workbench/system/Wanderer/wanderer.c
+@@ -963,11 +963,43 @@ static void fmtlarge(UBYTE *buf, IPTR num)
+ }
+ ///
+ 
++/*
++ * AetherOS: battery state written by the Linux side (EMU:AetherOS-Battery, e.g. "Battery 87%"),
++ * read every 10 s. No file (no battery, not AetherOS) = nothing shown; never a requester.
++ */
++static void AetherOS_Battery(STRPTR out, ULONG size)
++{
++    static TEXT  cached[48];
++    static ULONG tick;
++    struct Process *me = (struct Process *)FindTask(NULL);
++
++    if ((tick++ % 10) == 0)
++    {
++        APTR win = me->pr_WindowPtr;
++        BPTR fh;
++
++        me->pr_WindowPtr = (APTR)-1;
++        cached[0] = 0;
++        if ((fh = Open("EMU:AetherOS-Battery", MODE_OLDFILE)))
++        {
++            LONG n = Read(fh, cached, sizeof(cached) - 1);
++            cached[n > 0 ? n : 0] = 0;
++            while (n > 0 && (cached[n - 1] == '\n' || cached[n - 1] == '\r'))
++                cached[--n] = 0;
++            Close(fh);
++        }
++        me->pr_WindowPtr = win;
++    }
++    strncpy(out, cached, size - 1);
++    out[size - 1] = 0;
++}
++
+ ///GetScreenTitle()
+ STRPTR GetScreenTitle(VOID)
+ {
+     static TEXT         title[256];
+     UBYTE               chip[14], fast[14];
++    TEXT                batt[48];
+     IPTR                __availMem;
+ 
+     __availMem = AvailMem(MEMF_CHIP);
+@@ -976,6 +1008,12 @@ STRPTR GetScreenTitle(VOID)
+     fmtlarge(fast, __availMem);
+ 
+     sprintf(title, _(MSG_SCREENTITLE), chip, fast);
++    AetherOS_Battery(batt, sizeof(batt));
++    if (batt[0] && strlen(title) + strlen(batt) + 4 < sizeof(title))
++    {
++        strcat(title, "   ");
++        strcat(title, batt);
++    }
+ 
+     return title;
+ }
+-- 
+2.43.0
+
