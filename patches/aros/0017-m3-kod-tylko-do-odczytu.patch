@@ -1,0 +1,49 @@
+From 3aac2de3d9f6245ad3f62a22ea11290808118ff5 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 12:16:41 +0100
+Subject: [PATCH] =?UTF-8?q?AetherOS=20M3:=20kod=20program=C3=B3w=20tylko?=
+ =?UTF-8?q?=20do=20odczytu=20i=20wykonania=20po=20wczytaniu=20(W^X,=20=5F?=
+ =?UTF-8?q?=5FAROSPLATFORM=5FWXSEG=5F=5F=20na=20linux-x86=5F64)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ arch/all-unix/kernel/allocpages.c | 6 +++++-
+ configure.in                      | 2 ++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/arch/all-unix/kernel/allocpages.c b/arch/all-unix/kernel/allocpages.c
+index a1232079..f455ec26 100644
+--- a/arch/all-unix/kernel/allocpages.c
++++ b/arch/all-unix/kernel/allocpages.c
+@@ -68,8 +68,12 @@
+     int     prot     = PROT_READ | PROT_WRITE;
+     void   *map;
+ 
+-#if !(defined(HOST_OS_darwin) || defined(__APPLE__))
++#if !(defined(HOST_OS_darwin) || defined(__APPLE__) || defined(__AROSPLATFORM_WXSEG__))
+     /*
++     * AetherOS (linux, __AROSPLATFORM_WXSEG__): executable hunks get their own pages here so that
++     * LoadSeg() can make them read/execute only; they stay in the low 2GB (MAP_32BIT, like the
++     * bootstrap's RAM block), within RIP-relative reach of the data hunks.
++     *
+      * On hosts that do not enforce W^X the AROS RAM pool is already mapped
+      * R/W/X, so executable hunks can (and should) come from AllocMem() like
+      * any other hunk. Declining the request here makes LoadSeg()'s AllocFunc
+diff --git a/configure.in b/configure.in
+index 35fa3649..98eba99d 100644
+--- a/configure.in
++++ b/configure.in
+@@ -1493,6 +1493,8 @@ case "$target_os" in
+                 ;;
+             *x86_64*)
+                 PLATFORM_EXECSMP="#define __AROSPLATFORM_SMP__"
++                dnl AetherOS: code hunks read/execute only after loading (memory protection level 1)
++                PLATFORM_EXECWXSEG="#define __AROSPLATFORM_WXSEG__"
+                 aros_target_cpu="x86_64"
+                 aros_object_format="elf_x86_64"
+                 aros_flavour="emulation"
+-- 
+2.43.0
+

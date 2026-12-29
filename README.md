@@ -60,6 +60,12 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   DH0: przygotowuje przy budowaniu sam AROS (`scripts/build-dh0.sh`: AROS hosted pod Xvfb formatuje obraz
   i kopiuje system).
 
+- **M3 — ochrona pamięci, poziom 1 (początek).** Kod programów i bibliotek wczytywanych z dysku dostaje
+  własne strony pamięci, które po relokacji są tylko do odczytu i wykonania (W^X: `__AROSPLATFORM_WXSEG__`,
+  `KrnAllocPages`/`KrnSetProtection` = mmap/mprotect hosta). Zapis do kodu albo odwołanie przez pusty wskaźnik
+  kończy się komunikatem „Program failed” tylko dla tego programu; reszta systemu działa dalej.
+  Do zrobienia: strony ochronne pod stosem zadań, kod modułów startowych (Kickstart) tylko do odczytu.
+
 ## Budowa (Ubuntu 24.04)
 
 ```
