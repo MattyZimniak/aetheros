@@ -32,7 +32,7 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
 - **Klawisze laptopa.** Jasność (Fn+F5/F6, `/sys/class/backlight`), głośność i wyciszenie (F1–F3, mikser
   „Master” karty 0) oraz uśpienie po zamknięciu pokrywy albo Fn+4 (`/sys/power/state`). Obsługuje je ten sam
   proces co reset. `aetheros.sleep=freeze` usypia bez firmware (s2idle), `aetheros.sleep=off` wyłącza usypianie.
-  X280: moduł `thinkpad_acpi`. W QEMU sprawdzona tylko głośność (QEMU nie wybudza ekranu po uśpieniu).
+  X280: moduł `thinkpad_acpi`; na X280 sprawdzone: reset, głośność, jasność, bateria. W QEMU sprawdzona tylko głośność (QEMU nie wybudza ekranu po uśpieniu).
   Przed uśpieniem proces 1 kopiuje obraz ekranu i po wybudzeniu zapisuje go z powrotem przez `/dev/fb0`
   (sterownik odświeża cały ekran); na X280 jądro dostaje też `i915.enable_psr=0`.
 - **Touchpad.** Wielodotyk (sloty MT): kursor idzie za palcem, który się rusza, więc przeciąganie z wciśniętym
@@ -52,6 +52,7 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   `ENVARC:Sys/Wireless.prefs` w formacie wpa_supplicant). Proces 1 przy każdej zmianie tego pliku składa
   konfigurację w `/run` (pamięć, tylko root) i odświeża wpa_supplicant Linuksa; dziennik bez haseł
   w `aetheros-wifi.log`. Uwaga: plik ustawień leży na partycji systemu jawnym tekstem, jak w AROS.
+  Sprawdzone na X280 (29.12.2026): WPA2 z listy sieci, DHCP i ping do internetu.
   Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915. Moduły szyfrowania `ccm`, `cmac`,
   `aesni_intel` są ładowane z góry (bez nich WPA2 kończyło się błędem „key addition failed”).
   **Sieci w zasięgu:** karta Wireless pokazuje stan połączenia i listę sieci (sygnał, zabezpieczenie);

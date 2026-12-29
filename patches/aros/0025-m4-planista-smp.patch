@@ -1,0 +1,862 @@
+From 32c004d29c8e054bfb178b799f9439fb083f095f Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 14:08:36 +0100
+Subject: [PATCH] AetherOS M4.1: planista SMP dla hosted (z aarch64), sygnaly
+ hosta jako przerwania, IPI na 1 CPU, baza GS przy starcie
+
+---
+ arch/all-unix/kernel/kernel_intr.c      |  59 +++
+ arch/all-unix/kernel/kernel_ipi.c       |  54 ++
+ arch/all-unix/kernel/kernel_scheduler.c | 637 ++++++++++++++++++++++++
+ arch/all-unix/kernel/kernel_startup.c   |  25 +
+ arch/all-unix/kernel/mmakefile.src      |   5 +
+ 5 files changed, 780 insertions(+)
+ create mode 100644 arch/all-unix/kernel/kernel_ipi.c
+ create mode 100644 arch/all-unix/kernel/kernel_scheduler.c
+
+diff --git a/arch/all-unix/kernel/kernel_intr.c b/arch/all-unix/kernel/kernel_intr.c
+index d61e1c37..96b9ed1c 100644
+--- a/arch/all-unix/kernel/kernel_intr.c
++++ b/arch/all-unix/kernel/kernel_intr.c
+@@ -79,6 +79,31 @@ void core_SysCall(int sig, regs_t *regs)
+ 
+     krnRunIRQHandlers(KernelBase, sig);
+ 
++#if defined(__AROSEXEC_SMP__)
++    /*
++     * SMP exec does not change tc_State itself in Wait(): it asks the
++     * switch to park the task (TS_RUN + park flag). A task that failed
++     * to get a spinlock is TS_SPIN. Both are switched away. A task that
++     * removed itself is TS_TOMBSTONED and only dispatches; it has left
++     * its stack only now, so only now does it become TS_INVALID, which
++     * lets the service task free that stack.
++     */
++    if (FLAG_SCHEDPARK_ISSET || (task->tc_State == TS_SPIN))
++    {
++        cpu_Switch(regs);
++        cpu_Dispatch(regs);
++        SUPERVISOR_LEAVE;
++        return;
++    }
++    if (task->tc_State == TS_TOMBSTONED)
++    {
++        __atomic_store_n(&task->tc_State, TS_INVALID, __ATOMIC_RELEASE);
++        cpu_Dispatch(regs);
++        SUPERVISOR_LEAVE;
++        return;
++    }
++#endif
++
+     switch(task->tc_State)
+     {
+     /* A running task needs to be put into TaskReady list first. It's SC_SCHEDULE. */
+@@ -107,3 +132,37 @@ void core_SysCall(int sig, regs_t *regs)
+ 
+     SUPERVISOR_LEAVE;
+ }
++
++#if defined(__AROSEXEC_SMP__)
++/*
++ * AetherOS M4: "interrupts off" for the SMP scheduler's run list sections
++ * (kernel_scheduler.c). Inside a signal handler the AROS interrupt signals
++ * are blocked already, and so they are while a task holds Disable().
++ * Returns whether this call blocked them, for krnHostIntsRestore().
++ */
++int krnHostIntsOff(void)
++{
++    struct KernelBase *KernelBase = getKernelBase();
++    struct PlatformData *pd;
++
++    if (!KernelBase || UKB(KernelBase)->SupervisorCount || (IDNESTCOUNT_GET >= 0))
++        return 0;
++    pd = KernelBase->kb_PlatformData;
++    pd->iface->KRN_SIGMASK(SIG_BLOCK, &pd->sig_int_mask, NULL);
++    AROS_HOST_BARRIER
++    return 1;
++}
++
++void krnHostIntsRestore(int blocked)
++{
++    struct KernelBase *KernelBase;
++    struct PlatformData *pd;
++
++    if (!blocked)
++        return;
++    KernelBase = getKernelBase();
++    pd = KernelBase->kb_PlatformData;
++    pd->iface->KRN_SIGMASK(SIG_UNBLOCK, &pd->sig_int_mask, NULL);
++    AROS_HOST_BARRIER
++}
++#endif
+diff --git a/arch/all-unix/kernel/kernel_ipi.c b/arch/all-unix/kernel/kernel_ipi.c
+new file mode 100644
+index 00000000..41a430ea
+--- /dev/null
++++ b/arch/all-unix/kernel/kernel_ipi.c
+@@ -0,0 +1,54 @@
++/*
++    AetherOS M4: calls between CPUs for hosted AROS (linux-x86_64 smp variant).
++    SPDX-License-Identifier: GPL-3.0-or-later OR APL-1.1
++
++    M4.1 runs on one CPU, so there is no other CPU to send to: a call aimed
++    at this CPU is made at once, in place, and there is nothing queued to
++    cancel. M4.2 replaces this with a queue per CPU (rom/kernel/kernel_ipicall.c)
++    and a host signal (pthread_kill) to wake the target thread.
++*/
++
++#include <aros/config.h>
++#include <exec/types.h>
++#include <utility/hooks.h>
++#include <proto/alib.h>
++
++#if defined(__AROSEXEC_SMP__)
++
++#include <string.h>
++
++#include <kernel_ipicall.h>
++
++int core_DoCallIPI(struct Hook *hook, void *cpu_mask, int async,
++                   int nargs, IPTR *args, APTR _KB)
++{
++    struct IPIHook ih;
++
++    (void)async;
++    (void)_KB;
++
++    if (!hook || !cpu_mask || (nargs > IPI_CALL_HOOK_MAX_ARGS))
++        return 0;
++
++    /* one CPU: the only possible target is CPU 0, this one */
++    if (((IPTR)cpu_mask != TASKAFFINITY_ANY) && !(((ULONG *)cpu_mask)[0] & 1))
++        return 0;
++
++    memset(&ih, 0, sizeof(ih));
++    ih.ih_Hook.h_Entry = hook->h_Entry;
++    ih.ih_Hook.h_Data = hook->h_Data;
++    if (nargs > 0)
++        memcpy(ih.ih_Args, args, nargs * sizeof(IPTR));
++    CALLHOOKPKT(&ih.ih_Hook, NULL, 0);
++
++    return 1;
++}
++
++void core_CancelCallIPIs(APTR hookEntry, IPTR matchArg)
++{
++    /* nothing is ever queued on one CPU */
++    (void)hookEntry;
++    (void)matchArg;
++}
++
++#endif /* __AROSEXEC_SMP__ */
+diff --git a/arch/all-unix/kernel/kernel_scheduler.c b/arch/all-unix/kernel/kernel_scheduler.c
+new file mode 100644
+index 00000000..24b05897
+--- /dev/null
++++ b/arch/all-unix/kernel/kernel_scheduler.c
+@@ -0,0 +1,637 @@
++/*
++    Copyright (C) 2015-2026, The AROS Development Team. All rights reserved.
++
++    AetherOS M4: SMP task scheduler for hosted AROS (linux-x86_64 smp variant),
++    taken from arch/aarch64-native/kernel/kernel_scheduler.c. Changes: interrupts
++    are host signals (masked with sigprocmask, or already masked inside a signal
++    handler), the CPU number comes from the %gs block (tls.h), and the run list
++    moves exec asks for are made directly (core_SysCallReschedTask).
++    Only built with --enable-target-variant=smp; the plain hosted build keeps
++    rom/kernel/kernel_scheduler.c.
++*/
++
++#include <exec/alerts.h>
++#include <exec/execbase.h>
++#include <exec/lists.h>
++#include <proto/exec.h>
++
++struct KernelBase;
++#include <exec_platform.h>
++#include <aros/types/spinlock_s.h>
++#include <etask.h>
++
++#include "exec_intern.h"
++#undef bug
++#undef KernelBase
++#include <kernel_debug.h>
++#include <kernel_scheduler.h>
++
++#define DSCHED(x)
++
++/* kernel_debug.h's SBUG() wants a KernelBase in scope */
++#define SBUG(...) \
++    do { \
++        struct KernelBase *KernelBase = (struct KernelBase *)PrivExecBase(SysBase)->KernelBase; \
++        bug(__VA_ARGS__); \
++    } while (0)
++
++#if defined(__AROSEXEC_SMP__)
++
++#define GetCPUNumber()  ((int)TLS_GET(CPUNumber))
++
++/*
++ * "Interrupts off" for the run list sections: the host signals that are
++ * AROS interrupts are blocked (kernel_intr.c, which has the host headers).
++ * Nests: a section that found them blocked leaves them so.
++ */
++extern int krnHostIntsOff(void);
++extern void krnHostIntsRestore(int);
++#define HOSTIRQ_DECL(v)     int v = 0
++#define HOSTIRQ_DISABLE(v)  do { v = krnHostIntsOff(); } while (0)
++#define HOSTIRQ_RESTORE(v)  do { krnHostIntsRestore(v); v = 0; } while (0)
++
++/* iet_CpuAffinity is a cpumask buffer or the TASKAFFINITY_ANY sentinel,
++ * never a raw bitmask. NULL is invalid and matches no CPU - masks only
++ * count once exec has given every task one (EXECF_CPUAffinity). */
++static inline BOOL core_AffinityMatch(struct Task *t, uint32_t cpumask)
++{
++    void *aff;
++
++    if (!(PrivExecBase(SysBase)->IntFlags & EXECF_CPUAffinity))
++        return TRUE;
++
++    aff = (void *)(IPTR)GetIntETask(t)->iet_CpuAffinity;
++    if ((IPTR)aff == TASKAFFINITY_ANY)
++        return TRUE;
++    if (!aff || (IPTR)aff == TASKAFFINITY_ALL_BUT_SELF)
++        return FALSE;
++
++    return (((uint32_t *)aff)[0] & cpumask) != 0;
++}
++
++/* Runlist spinlock guarding a task in this state; NULL if it has no runlist. */
++static inline spinlock_t *core_TaskListSpinLock(ULONG state)
++{
++    switch (state)
++    {
++        case TS_RUN:
++            return &PrivExecBase(SysBase)->TaskRunningSpinLock;
++        case TS_READY:
++            return &PrivExecBase(SysBase)->TaskReadySpinLock;
++        case TS_WAIT:
++            return &PrivExecBase(SysBase)->TaskWaitSpinLock;
++        case TS_SPIN:
++            return &PrivExecBase(SysBase)->TaskSpinningLock;
++        default:
++            return NULL;
++    }
++}
++
++/* Check if the currently running task on this cpu should be rescheduled */
++BOOL core_Schedule(void)
++{
++    int cpunum = GetCPUNumber();
++    uint32_t cpumask = (1 << cpunum);
++    struct Task *task = GET_THIS_TASK;
++    BOOL corereschedule = TRUE;
++
++    DSCHED(SBUG("[Kernel:%02d] core_Schedule()\n", cpunum));
++
++    FLAG_SCHEDSWITCH_CLEAR;
++
++    /* The last task was evicted: there is none to schedule away from */
++    if (FLAG_SCHEDEVICT_ISSET)
++        return FALSE;
++
++    if ((task->tc_State == TS_TOMBSTONED) || (task->tc_State == TS_REMOVED))
++    {
++        /* always let finalising tasks finish... */
++        corereschedule = FALSE;
++    }
++    /* If task has pending exception, reschedule it so that the dispatcher may handle the exception */
++    else if (!(task->tc_Flags & TF_EXCEPT))
++    {
++        /* The run list locks are taken with interrupts off, everywhere */
++        HOSTIRQ_DECL(__if); HOSTIRQ_DISABLE(__if);
++
++        EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskReadySpinLock, NULL,
++                    SPINLOCK_MODE_READ);
++
++        /* Is the TaskReady empty? If yes, then the running task is the only one. Let it work */
++        if (IsListEmpty(&SysBase->TaskReady))
++            corereschedule = FALSE;
++        else
++        {
++            struct Task *nexttask;
++            /*
++                    If there are tasks ready for this cpu that have equal or lower priority,
++                    and the current task has used its alloted time - reschedule so they can run
++                */
++            for (nexttask = (struct Task *)GetHead(&SysBase->TaskReady); nexttask != NULL; nexttask = (struct Task *)GetSucc(nexttask))
++            {
++                if (core_AffinityMatch(nexttask, cpumask))
++                {
++                    if ((task->tc_State != TS_SPIN) &&
++                        (nexttask->tc_Node.ln_Pri <= task->tc_Node.ln_Pri))
++                    {
++                        /* If the running task did not used it's whole quantum yet, let it work */
++                        if (!FLAG_SCHEDQUANTUM_ISSET)
++                            corereschedule = FALSE;
++                    }
++                    break;
++                }
++            }
++        }
++
++        EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskReadySpinLock);
++        HOSTIRQ_RESTORE(__if);
++    }
++
++    /* A task that spins for a lock and is not switched away simply tries again */
++    if ((!corereschedule) && (task->tc_State == TS_SPIN))
++        task->tc_State = TS_RUN;
++
++    DSCHED
++        (
++            if (corereschedule)
++                SBUG("[Kernel:%02d] '%s' @ 0x%p needs rescheduled ..\n", cpunum, task->tc_Node.ln_Name, task);
++        )
++
++    return corereschedule;
++}
++
++/*
++    Switch the currently running task on this cpu:
++    if it is running, switch it to the ready state;
++    if Wait() asked for it to be parked, to the wait state;
++    if exec has set TS_SPIN, to the spinning list.
++
++    A task's state and the list it is on change together, under the locks
++    of both lists. The locks are always taken in the order TaskRunning,
++    TaskReady, TaskWait, TaskSpinning, so no CPU ever finds a state that
++    names a list the task is not on.
++*/
++void core_Switch(void)
++{
++    int cpunum = GetCPUNumber();
++    struct Task *task = GET_THIS_TASK;
++    ULONG showAlert = 0;
++    ULONG newState;
++    spinlock_t *toLock;
++    struct List *toList;
++    BOOL park;
++    HOSTIRQ_DECL(__if);
++
++    (void)cpunum;
++    DSCHED(SBUG("[Kernel:%02d] core_Switch(%08x)\n", cpunum, task->tc_State));
++
++    /* Wait() asked for the task to be parked. The request is for this switch only. */
++    park = FLAG_SCHEDPARK_ISSET;
++    if (park)
++        FLAG_SCHEDPARK_CLEAR;
++
++    /* The last task was evicted, and may be freed: nothing to switch from */
++    if (FLAG_SCHEDEVICT_ISSET)
++        return;
++
++    if ((!task) || (task->tc_State == TS_INVALID) || (task->tc_State == TS_TOMBSTONED))
++    {
++        /* Nothing to switch away from, or already off every list */
++        return;
++    }
++
++    /* Every outgoing task: Wait() switches away holding a Disable() level. */
++    task->tc_IDNestCnt = IDNESTCOUNT_GET;
++
++    /* Carry the unused slice with the task, or a task preempted more
++     * often than the heartbeat ticks never expires its quantum. */
++    if (GetIntETask(task))
++        GetIntETask(task)->iet_QuantumLeft = SCHEDELAPSED_GET;
++
++    DSCHED(SBUG("[Kernel:%02d] Switching away from '%s' @ 0x%p\n", cpunum, task->tc_Node.ln_Name, task));
++
++    /* The task's own hook is called with no lock held */
++    if ((task->tc_State == TS_RUN) && !park && (task->tc_Flags & TF_SWITCH))
++        AROS_UFC1NR(void, task->tc_Switch, AROS_UFCA(struct ExecBase *, SysBase, A6));
++
++    /* The run list locks are taken with interrupts off, everywhere */
++    HOSTIRQ_DISABLE(__if);
++
++    EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock, NULL,
++                SPINLOCK_MODE_WRITE);
++
++    /* Under the lock of the list it is on, the state cannot change any more */
++    newState = task->tc_State;
++    if ((newState == TS_TOMBSTONED) || (newState == TS_INVALID))
++    {
++        /* Removed by another CPU in the meantime, and off TaskRunning */
++        EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock);
++        HOSTIRQ_RESTORE(__if);
++        return;
++    }
++
++    if (newState == TS_REMOVED)
++        newState = TS_TOMBSTONED;
++    else if (park && (newState == TS_RUN))
++        newState = TS_WAIT;
++    else if ((newState != TS_WAIT) && (newState != TS_SPIN))
++        newState = TS_READY;
++
++    /* if the current task has gone out of stack bounds, suspend it to prevent further damage to the system */
++    if (task->tc_SPReg <= task->tc_SPLower || task->tc_SPReg > task->tc_SPUpper)
++    {
++        SBUG("[Kernel:%02d] '%s' @ 0x%p went out of stack limits\n", cpunum, task->tc_Node.ln_Name, task);
++        SBUG("[Kernel:%02d]  - Lower 0x%p, upper 0x%p, SP 0x%p\n", cpunum, task->tc_SPLower, task->tc_SPUpper, task->tc_SPReg);
++
++        if (newState != TS_TOMBSTONED)
++        {
++            task->tc_SigWait    = 0;
++            newState            = TS_WAIT;
++            showAlert           = AN_StackProbe;
++        }
++    }
++
++    switch (newState)
++    {
++        case TS_READY:
++            toLock = &PrivExecBase(SysBase)->TaskReadySpinLock;
++            toList = &SysBase->TaskReady;
++            break;
++        case TS_WAIT:
++            toLock = &PrivExecBase(SysBase)->TaskWaitSpinLock;
++            toList = &SysBase->TaskWait;
++            break;
++        case TS_SPIN:
++            toLock = &PrivExecBase(SysBase)->TaskSpinningLock;
++            toList = &PrivExecBase(SysBase)->TaskSpinning;
++            break;
++        default:
++            toLock = NULL;
++            toList = NULL;
++            break;
++    }
++
++    Remove(&task->tc_Node);
++
++    if (toLock)
++    {
++        EXEC_SPINLOCK_LOCK(toLock, NULL, SPINLOCK_MODE_WRITE);
++        task->tc_State = newState;
++        Enqueue(toList, &task->tc_Node);
++        EXEC_SPINLOCK_UNLOCK(toLock);
++    }
++    else
++    {
++        /* The task is on no list any more */
++        task->tc_State = newState;
++    }
++
++    EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock);
++
++    HOSTIRQ_RESTORE(__if);
++
++    if (showAlert)
++        Alert(showAlert);
++}
++
++/* Dispatch a "new" ready task on this cpu */
++struct Task *core_Dispatch(void)
++{
++    struct Task *newtask;
++    struct Task *task = GET_THIS_TASK;
++    BOOL fromReady = FALSE;
++    int cpunum = GetCPUNumber();
++    uint32_t cpumask = (1 << cpunum);
++    /* The run list locks are taken with interrupts off, everywhere.
++     * Nestable across the recursive call below. */
++    HOSTIRQ_DECL(__if); HOSTIRQ_DISABLE(__if);
++
++    DSCHED(SBUG("[Kernel:%02d] core_Dispatch()\n", cpunum));
++
++    /*
++     * The task leaves TaskReady, becomes TS_RUN and is put on TaskRunning
++     * in one step, under both locks. From then on it belongs to this CPU,
++     * and other CPUs send their requests for it here, so they are told
++     * where "here" is before they can see TS_RUN.
++     */
++    /* An evicted task is not looked at again: its memory may be gone */
++    if (FLAG_SCHEDEVICT_ISSET)
++        task = NULL;
++
++    EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock, NULL,
++                SPINLOCK_MODE_WRITE);
++    EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskReadySpinLock, NULL,
++                SPINLOCK_MODE_WRITE);
++
++    for (newtask = (struct Task *)GetHead(&SysBase->TaskReady); newtask != NULL; newtask = (struct Task *)GetSucc(newtask))
++    {
++        if (core_AffinityMatch(newtask, cpumask))
++        {
++            Remove(&newtask->tc_Node);
++            if (GetIntETask(newtask))
++                GetIntETask(newtask)->iet_CpuNumber = cpunum;
++            __atomic_store_n(&newtask->tc_State, TS_RUN, __ATOMIC_RELEASE);
++            SET_THIS_TASK_LOCKED(newtask);
++            FLAG_SCHEDEVICT_CLEAR;
++            fromReady = TRUE;
++            break;
++        }
++    }
++
++    EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskReadySpinLock);
++    EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock);
++
++    /*
++     * Nothing on TaskReady for this CPU: carry on with the outgoing task
++     * if it is still ours. A task that core_Switch() put on TaskReady or
++     * TaskWait is on a list other CPUs take from; if one of them runs it
++     * by now it is TS_RUN again, but with that CPU's number.
++     */
++    if ((!newtask) && (task) && (task->tc_State != TS_WAIT) && (task->tc_State != TS_READY) &&
++        (task->tc_State != TS_INVALID) &&
++        ((task->tc_State != TS_RUN) || !GetIntETask(task) ||
++         (GetIntETask(task)->iet_CpuNumber == cpunum)))
++    {
++        if (task->tc_State == TS_SPIN)
++        {
++            /* It has nothing to wait for but the lock: let it try again */
++            EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock, NULL,
++                        SPINLOCK_MODE_WRITE);
++            EXEC_SPINLOCK_LOCK(&PrivExecBase(SysBase)->TaskSpinningLock, NULL,
++                        SPINLOCK_MODE_WRITE);
++            if (task->tc_State == TS_SPIN)
++            {
++                Remove(&task->tc_Node);
++                task->tc_State = TS_RUN;
++                SET_THIS_TASK_LOCKED(task);
++                fromReady = TRUE;
++            }
++            EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskSpinningLock);
++            EXEC_SPINLOCK_UNLOCK(&PrivExecBase(SysBase)->TaskRunningSpinLock);
++        }
++        newtask = task;
++    }
++
++    if (newtask != NULL)
++    {
++        BOOL launchtask = FALSE;
++
++        if (fromReady)
++        {
++            DSCHED(SBUG("[Kernel:%02d] Preparing to run '%s' @ 0x%p\n",
++                cpunum, newtask->tc_Node.ln_Name, newtask));
++
++            SysBase->DispCount++;
++            IDNESTCOUNT_SET(newtask->tc_IDNestCnt);
++            /* Only a fresh slice when the task changes or used its own,
++             * or a fast-dispatching core never expires a quantum. */
++            {
++                struct IntETask *iet = GetIntETask(newtask);
++                ULONG left = iet ? iet->iet_QuantumLeft : 0;
++
++                SCHEDELAPSED_SET(left ? left : SCHEDQUANTUM_GET);
++            }
++            FLAG_SCHEDQUANTUM_CLEAR;
++        }
++
++        if (newtask->tc_State == TS_RUN)
++        {
++            /*
++             * Check the stack of the task we are about to launch. A task
++             * that fails is this CPU's running task by now; core_Switch(),
++             * called below, makes the same test and puts it to wait.
++             */
++            if ((newtask->tc_SPReg > newtask->tc_SPLower) &&
++                (newtask->tc_SPReg <= newtask->tc_SPUpper))
++                launchtask = TRUE;
++        }
++        else if ((newtask->tc_State == TS_TOMBSTONED) || (newtask->tc_State == TS_REMOVED))
++        {
++            /* A task on its way out finishes on this CPU */
++            launchtask = TRUE;
++        }
++
++        if (!launchtask)
++        {
++            /* if the new task shouldn't run - force a reschedule */
++            DSCHED(SBUG("[Kernel:%02d] Skipping '%s' @ 0x%p (state %08x)\n", cpunum, newtask->tc_Node.ln_Name, newtask, newtask->tc_State));
++
++            core_Switch();
++            newtask = core_Dispatch();
++        }
++        else
++        {
++            DSCHED(SBUG("[Kernel:%02d] Launching '%s' @ 0x%p (state %08x)\n", cpunum, newtask->tc_Node.ln_Name, newtask, newtask->tc_State));
++        }
++    }
++    else
++    {
++        /* Go idle if there is nothing to do */
++        DSCHED(SBUG("[Kernel:%02d] No ready Task(s) - entering sleep mode\n", cpunum));
++
++        /*
++         * Idle counter is incremented every time when we enter here,
++         * not only once. This is correct.
++         */
++        SysBase->IdleCount++;
++        FLAG_SCHEDSWITCH_SET;
++    }
++
++    HOSTIRQ_RESTORE(__if);
++
++    return newtask;
++}
++
++/* Position of a run list lock in the order they are taken in; -1 for none */
++static inline int core_TaskListOrder(ULONG state)
++{
++    switch (state)
++    {
++        case TS_RUN:
++            return 0;
++        case TS_READY:
++            return 1;
++        case TS_WAIT:
++            return 2;
++        case TS_SPIN:
++            return 3;
++        default:
++            return -1;
++    }
++}
++
++/*
++ * krnSysCallReschedTask(): move task to the list for newState.
++ *
++ * This runs in kernel context with interrupts off, which is where the run
++ * lists are changed. A task's state and the list it is on change together,
++ * under the locks of both lists, taken in the order TaskRunning, TaskReady,
++ * TaskWait, TaskSpinning. The state says which list the task is on, and it
++ * can change until that list's lock is held; so the locks are taken and the
++ * state read again, and if it is not what it was they are dropped and the
++ * whole test made again. Another CPU may have woken the task in the
++ * meantime, and then there is nothing left to do.
++ */
++void core_ReschedTask(struct Task *task, ULONG newState)
++{
++    spinlock_t *fromLock, *toLock, *first, *second;
++    struct List *toList;
++    ULONG oldState;
++    BOOL unspin = FALSE;
++    HOSTIRQ_DECL(__if);
++
++    if (newState == TS_UNSPIN)
++    {
++        newState = TS_READY;
++        unspin = TRUE;
++    }
++
++    switch (newState)
++    {
++        case TS_READY:
++            toLock = &PrivExecBase(SysBase)->TaskReadySpinLock;
++            toList = &SysBase->TaskReady;
++            break;
++        case TS_SPIN:
++            toLock = &PrivExecBase(SysBase)->TaskSpinningLock;
++            toList = &PrivExecBase(SysBase)->TaskSpinning;
++            break;
++        case TS_REMOVED:
++            toLock = NULL;
++            toList = NULL;
++            break;
++        default:
++            SBUG("[Kernel] %s: unexpected state %u for task 0x%p, ignored\n",
++                __func__, (unsigned)newState, task);
++            return;
++    }
++
++    HOSTIRQ_DISABLE(__if);
++
++    for (;;)
++    {
++        BOOL move = FALSE;
++
++        oldState = task->tc_State;
++
++        if (newState == TS_READY)
++        {
++            /* Only a waiting, spinning or new task is made ready. */
++            move = (oldState == TS_WAIT) || (oldState == TS_INVALID) || (oldState == TS_ADDED) ||
++                   (unspin && (oldState == TS_SPIN));
++        }
++        else if (newState == TS_SPIN)
++        {
++            /* Only a running task goes to the spinning list */
++            move = (oldState == TS_RUN);
++        }
++        else
++        {
++            /* Not one that is on its way out already, and on no list */
++            move = (oldState != TS_REMOVED) && (oldState != TS_TOMBSTONED);
++        }
++
++        if (!move)
++        {
++            HOSTIRQ_RESTORE(__if);
++            return;
++        }
++
++        fromLock = core_TaskListSpinLock(oldState);
++
++        /* Both locks, in their order */
++        first = fromLock;
++        second = toLock;
++        if (fromLock && toLock && (core_TaskListOrder(newState) < core_TaskListOrder(oldState)))
++        {
++            first = toLock;
++            second = fromLock;
++        }
++        if (first == second)
++            second = NULL;
++
++        if (first)
++            EXEC_SPINLOCK_LOCK(first, NULL, SPINLOCK_MODE_WRITE);
++        if (second)
++            EXEC_SPINLOCK_LOCK(second, NULL, SPINLOCK_MODE_WRITE);
++
++        /*
++         * A task on no list (a new one) is known to its creator alone.
++         * Otherwise it is on the list its state names, and stays there
++         * while that list's lock is held.
++         */
++        if (!fromLock || (task->tc_State == oldState))
++            break;
++
++        if (second)
++            EXEC_SPINLOCK_UNLOCK(second);
++        if (first)
++            EXEC_SPINLOCK_UNLOCK(first);
++    }
++
++    if (!toList && (newState == TS_REMOVED) && (oldState == TS_RUN) &&
++        (task != GET_THIS_TASK) && GetIntETask(task))
++    {
++        /*
++         * It is running on another CPU, and only that CPU can take it off
++         * itself. It stays on TaskRunning, marked: the CPU drops it the
++         * next time it is about to return to it (core_EvictTask(),
++         * rom/kernel/kernel_intr.c), and then makes it TS_INVALID.
++         * RemTask() asks that CPU to reschedule and waits for that.
++         */
++        GetIntETask(task)->iet_Evict = TRUE;
++        __atomic_store_n(&task->tc_State, TS_REMOVED, __ATOMIC_RELEASE);
++
++        if (second)
++            EXEC_SPINLOCK_UNLOCK(second);
++        if (first)
++            EXEC_SPINLOCK_UNLOCK(first);
++
++        HOSTIRQ_RESTORE(__if);
++        return;
++    }
++
++    if (fromLock)
++        Remove(&task->tc_Node);
++
++    if (toList)
++    {
++        task->tc_State = newState;
++        Enqueue(toList, &task->tc_Node);
++    }
++    else
++    {
++        /* TS_REMOVED: on no list from here */
++        task->tc_State = TS_TOMBSTONED;
++    }
++
++    if (second)
++        EXEC_SPINLOCK_UNLOCK(second);
++    if (first)
++        EXEC_SPINLOCK_UNLOCK(first);
++
++    HOSTIRQ_RESTORE(__if);
++}
++
++/*
++ * What exec calls for krnSysCallReschedTask() and krnSysCallSwitch().
++ * Hosted: "kernel context" is a signal handler, or task code with the host
++ * signals blocked; both are what the run list moves need, so they are made
++ * directly here instead of through a system call.
++ */
++void core_SysCallReschedTask(struct Task *task, ULONG state)
++{
++    core_ReschedTask(task, state);
++}
++
++/* RemTask() removing the calling task: off TaskRunning, tombstoned; it carries on to finish RemTask */
++void core_SysCallRemSwitch(void)
++{
++    HOSTIRQ_DECL(__if);
++
++    HOSTIRQ_DISABLE(__if);
++    core_Switch();
++    HOSTIRQ_RESTORE(__if);
++}
++
++#endif /* __AROSEXEC_SMP__ */
+diff --git a/arch/all-unix/kernel/kernel_startup.c b/arch/all-unix/kernel/kernel_startup.c
+index f868603e..ad89189d 100644
+--- a/arch/all-unix/kernel/kernel_startup.c
++++ b/arch/all-unix/kernel/kernel_startup.c
+@@ -21,6 +21,7 @@
+ #include "kernel_intern.h"
+ #include "kernel_romtags.h"
+ #include "kernel_unix.h"
++#include "tls.h"
+ 
+ #include <sys/mman.h>
+ #include <string.h>
+@@ -78,6 +79,27 @@ int __startup startup(struct TagItem *msg, ULONG magic)
+     if (magic != AROS_BOOT_MAGIC)
+         return -1;
+ 
++#if defined(__AROSEXEC_SMP__) && defined(__x86_64__)
++    /*
++     * AetherOS M4: the boot CPU's per-CPU block, before any exec code runs.
++     * This (main) thread is CPU 0; tasks start with interrupts and task
++     * switching disabled, as exec_init.c then sets from the boot task.
++     */
++    {
++        static tls_t boot_tls;
++
++        memset(&boot_tls, 0, sizeof(boot_tls));
++        boot_tls.CPUNumber = 0;
++        boot_tls.IDNestCnt = 0;
++        boot_tls.TDNestCnt = 0;
++        if (krnSetTLS(&boot_tls) != 0)
++        {
++            nbug("[KRN] arch_prctl(ARCH_SET_GS) failed\n");
++            return -1;
++        }
++    }
++#endif
++
+     while ((tag = LibNextTagItem(&tstate)))
+     {
+         switch (tag->ti_Tag)
+@@ -265,6 +287,9 @@ int __startup startup(struct TagItem *msg, ULONG magic)
+     }
+ 
+     D(nbug("[Kernel] SysBase=%p, mh_First=%p\n", SysBase, bootmh->mh_First));
++#if defined(__AROSEXEC_SMP__) && defined(__x86_64__)
++    TLS_SET(SysBase, SysBase);
++#endif
+ 
+     if (bootmh != chipmh && chipmh)
+         Enqueue(&SysBase->MemList, &chipmh->mh_Node);
+diff --git a/arch/all-unix/kernel/mmakefile.src b/arch/all-unix/kernel/mmakefile.src
+index a1d0cee3..92df3ea1 100644
+--- a/arch/all-unix/kernel/mmakefile.src
++++ b/arch/all-unix/kernel/mmakefile.src
+@@ -49,6 +49,11 @@ FUNCS := cause cli issuper kernel_debug maygetchar sti setprotection \
+ 	 allocpages freepages
+ FILES := kernel_startup kernel kernel_cpu kernel_intr cpu_$(CPU)
+ SUPPORTFILES := kernel_cpusupport
++# AetherOS M4: the SMP variant has its own scheduler (kernel_scheduler.c here),
++# built like kernel_cpusupport: AROS headers only, no host ones
++ifeq ($(AROS_TARGET_VARIANT),smp)
++SUPPORTFILES += kernel_scheduler kernel_ipi
++endif
+ 
+ %build_archspecific \
+   mainmmake=kernel-kernel maindir=rom/kernel \
+-- 
+2.43.0
+
