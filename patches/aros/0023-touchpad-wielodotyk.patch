@@ -1,0 +1,138 @@
+From fd6c1767ce3c6220ccd8d21ad902b14155153cf3 Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 13:27:51 +0100
+Subject: [PATCH] AetherOS: touchpad - wielodotyk, kursor za palcem, ktory sie
+ rusza
+
+---
+ .../hidd/linuxinput/linuxinput_init.c         | 11 ++++
+ .../hidd/linuxinput/linuxinput_inputtask.c    | 63 ++++++++++++++++++-
+ .../hidd/linuxinput/linuxinput_intern.h       |  9 +++
+ 3 files changed, 82 insertions(+), 1 deletion(-)
+
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_init.c b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+index dfc04d45..457bf21d 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_init.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_init.c
+@@ -112,6 +112,17 @@ static VOID Enumerate_InputDevices(struct LinuxInput_staticdata *lsd)
+                 /* the full pad width moves the pointer about 1600 pixels */
+                 eh->scale_num = 1600;
+                 eh->scale_den = ax.maximum - ax.minimum;
++                {
++                    struct input_absinfo mx, ms;
++                    if (Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGABS(ABS_MT_POSITION_X), &mx, &ioerr) >= 0 &&
++                        mx.maximum > mx.minimum &&
++                        Hidd_UnixIO_IOControlFile(lsd->unixio, fd, EVIOCGABS(ABS_MT_SLOT), &ms, &ioerr) >= 0)
++                    {
++                        eh->has_mt = TRUE;
++                        eh->mt_slot = ms.value;
++                        eh->scale_den = mx.maximum - mx.minimum;
++                    }
++                }
+                 D(bug("[LinuxInput] Found Touchpad (X %d..%d)\n", ax.minimum, ax.maximum));
+             }
+         }
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+index 941a5628..330eb2e5 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_inputtask.c
+@@ -100,7 +100,30 @@ static VOID process_input_event(struct input_event * event, struct EventHandler
+     {
+         ULONG ms = (ULONG)(event->time.tv_sec * 1000 + event->time.tv_usec / 1000);
+ 
+-        if (event->type == EV_ABS && event->code == ABS_X)
++        if (eh->has_mt && event->type == EV_ABS && event->code == ABS_MT_SLOT)
++            eh->mt_slot = event->value;
++        else if (eh->has_mt && event->type == EV_ABS && event->code == ABS_MT_TRACKING_ID)
++        {
++            if (eh->mt_slot >= 0 && eh->mt_slot < LI_MT_SLOTS)
++            {
++                eh->mt_on[eh->mt_slot] = (event->value >= 0);
++                if (event->value >= 0)
++                    eh->mt_was[eh->mt_slot] = FALSE;   /* new finger: no motion until its second frame */
++            }
++        }
++        else if (eh->has_mt && event->type == EV_ABS && event->code == ABS_MT_POSITION_X)
++        {
++            if (eh->mt_slot >= 0 && eh->mt_slot < LI_MT_SLOTS)
++                eh->mt_x[eh->mt_slot] = event->value;
++        }
++        else if (eh->has_mt && event->type == EV_ABS && event->code == ABS_MT_POSITION_Y)
++        {
++            if (eh->mt_slot >= 0 && eh->mt_slot < LI_MT_SLOTS)
++                eh->mt_y[eh->mt_slot] = event->value;
++        }
++        else if (eh->has_mt && event->type == EV_ABS && (event->code == ABS_X || event->code == ABS_Y))
++            ;   /* single-touch emulation: ignored, the slots are used */
++        else if (event->type == EV_ABS && event->code == ABS_X)
+             eh->pend_x = event->value, eh->have_pos |= 1;
+         else if (event->type == EV_ABS && event->code == ABS_Y)
+             eh->pend_y = event->value, eh->have_pos |= 2;
+@@ -131,6 +154,44 @@ static VOID process_input_event(struct input_event * event, struct EventHandler
+                 }
+             }
+         }
++        else if (event->type == EV_SYN && event->code == SYN_REPORT && eh->has_mt)
++        {
++            /* the finger that moved most since the last frame drives the pointer;
++               a finger resting on (or pressing) the pad does not hold it back */
++            LONG best = -1, bestd = 0, i;
++            LONG jump = eh->scale_den / 6;
++            for (i = 0; i < LI_MT_SLOTS; i++)
++            {
++                if (eh->mt_on[i] && eh->mt_was[i])
++                {
++                    LONG ddx = eh->mt_x[i] - eh->mt_px[i], ddy = eh->mt_y[i] - eh->mt_py[i];
++                    LONG d = (ddx < 0 ? -ddx : ddx) + (ddy < 0 ? -ddy : ddy);
++                    if (d > bestd && d < jump)
++                    {
++                        bestd = d;
++                        best = i;
++                    }
++                }
++            }
++            if (eh->touching && best >= 0)
++            {
++                LONG dx = (eh->mt_x[best] - eh->mt_px[best]) * eh->scale_num + eh->frac_x;
++                LONG dy = (eh->mt_y[best] - eh->mt_py[best]) * eh->scale_num + eh->frac_y;
++                eh->frac_x = dx % eh->scale_den;
++                eh->frac_y = dy % eh->scale_den;
++                dx /= eh->scale_den;
++                dy /= eh->scale_den;
++                eh->rel_x += dx;
++                eh->rel_y += dy;
++                eh->touch_travel += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
++            }
++            for (i = 0; i < LI_MT_SLOTS; i++)
++            {
++                eh->mt_px[i] = eh->mt_x[i];
++                eh->mt_py[i] = eh->mt_y[i];
++                eh->mt_was[i] = eh->mt_on[i];
++            }
++        }
+         else if (event->type == EV_SYN && event->code == SYN_REPORT && eh->touching)
+         {
+             LONG nx = (eh->have_pos & 1) ? eh->pend_x : eh->abs_x;
+diff --git a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+index 473e809a..b7c1f31d 100644
+--- a/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
++++ b/arch/all-linux/hidd/linuxinput/linuxinput_intern.h
+@@ -111,6 +111,15 @@ struct EventHandler
+     BOOL            touching, have_pos, moved_far;
+     ULONG           touch_start_ms;
+     LONG            touch_travel;
++    /* AetherOS: multitouch (type B slots). With a clickpad one finger often presses the pad
++       while another moves; ABS_X/ABS_Y follow the first finger, so the moving one is taken
++       from its own slot instead. */
++#define LI_MT_SLOTS 5
++    BOOL            has_mt;
++    LONG            mt_slot;
++    LONG            mt_x[LI_MT_SLOTS], mt_y[LI_MT_SLOTS];
++    LONG            mt_px[LI_MT_SLOTS], mt_py[LI_MT_SLOTS];
++    BOOL            mt_on[LI_MT_SLOTS], mt_was[LI_MT_SLOTS];
+ };
+ 
+ struct LinuxInput_staticdata
+-- 
+2.43.0
+

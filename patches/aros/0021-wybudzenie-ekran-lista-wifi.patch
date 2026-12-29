@@ -1,0 +1,307 @@
+From e2bf431c9735ab8003e86f10fb5e7a22bbd1653b Mon Sep 17 00:00:00 2001
+From: AetherOS <aetheros@localhost>
+Date: Tue, 29 Dec 2026 13:27:50 +0100
+Subject: [PATCH] AetherOS: obraz po wybudzeniu (kopia framebuffera) i lista
+ sieci Wi-Fi z wpa_supplicant (EMU:AetherOS-WiFi)
+
+---
+ arch/all-linux/bootstrap/aetheros_pid1.c | 219 +++++++++++++++++++++--
+ 1 file changed, 205 insertions(+), 14 deletions(-)
+
+diff --git a/arch/all-linux/bootstrap/aetheros_pid1.c b/arch/all-linux/bootstrap/aetheros_pid1.c
+index f30940e3..8e548c89 100644
+--- a/arch/all-linux/bootstrap/aetheros_pid1.c
++++ b/arch/all-linux/bootstrap/aetheros_pid1.c
+@@ -39,6 +39,7 @@
+ #include <sys/reboot.h>
+ #include <sys/stat.h>
+ #include <sys/syscall.h>
++#include <sys/un.h>
+ #include <termios.h>
+ #include <time.h>
+ 
+@@ -359,7 +360,7 @@ static void settle_input(void)
+ 
+ /* Ekran dla AROS: konsola tekstowa jądra przestaje rysować (KD_GRAPHICS), a framebuffer dostaje
+    wymuszone ustawienie trybu i odblokowanie — sterowniki DRM włączają wyjście dopiero wtedy. */
+-static void prepare_display(void)
++static void prepare_display(int force)
+ {
+     struct fb_var_screeninfo v;
+     int fd;
+@@ -390,10 +391,14 @@ static void prepare_display(void)
+         {
+             v.bits_per_pixel = 32;   /* AROS najlepiej obsługuje 32 bity na piksel */
+             v.red.length = v.green.length = v.blue.length = 0;
++            force = 1;
++        }
++        if (force)
++        {
++            v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
++            if (ioctl(fd, FBIOPUT_VSCREENINFO, &v))
++                say("nie mogę ustawić trybu framebuffera: %s", strerror(errno));
+         }
+-        v.activate = FB_ACTIVATE_NOW | FB_ACTIVATE_FORCE;
+-        if (ioctl(fd, FBIOPUT_VSCREENINFO, &v))
+-            say("nie mogę ustawić trybu framebuffera: %s", strerror(errno));
+         ioctl(fd, FBIOGET_VSCREENINFO, &v);
+         say("ekran %ux%u, %u bitów", v.xres, v.yres, v.bits_per_pixel);
+     }
+@@ -678,7 +683,61 @@ static void battery_update(void)
+     rename(SYSMNT "/AROS/AetherOS-Battery.new", file);
+ }
+ 
+-static void prepare_display(void);
++static void prepare_display(int force);
++
++/*
++ * Ekran po wybudzeniu. AROS rysuje prosto w zmapowanym /dev/fb0, a karta (np. i915 z PSR/FBC na X280)
++ * po wybudzeniu pokazuje czarny obraz i odświeża tylko okolice kursora - w pamięci obraz jest, ale
++ * nikt nie zgłosił zmiany. Dlatego przed uśpieniem kopiujemy obraz, a po wybudzeniu zapisujemy go
++ * z powrotem przez write() i FBIOPAN_DISPLAY: sterownik dostaje uszkodzenie całego ekranu i go odświeża.
++ */
++static unsigned char *fb_snapshot;
++static size_t fb_snapshot_len;
++
++static void fb_save(void)
++{
++    struct fb_fix_screeninfo f;
++    struct fb_var_screeninfo v;
++    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return;
++    if (!ioctl(fd, FBIOGET_FSCREENINFO, &f) && !ioctl(fd, FBIOGET_VSCREENINFO, &v))
++    {
++        size_t len = (size_t)f.line_length * v.yres;
++        if (len > f.smem_len)
++            len = f.smem_len;
++        free(fb_snapshot);
++        fb_snapshot = malloc(len);
++        fb_snapshot_len = 0;
++        if (fb_snapshot && pread(fd, fb_snapshot, len, 0) == (ssize_t)len)
++            fb_snapshot_len = len;
++    }
++    close(fd);
++}
++
++static void fb_restore(void)
++{
++    struct fb_var_screeninfo v;
++    int fd = open("/dev/fb0", O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return;
++    if (fb_snapshot_len)
++    {
++        size_t done = 0;
++        while (done < fb_snapshot_len)
++        {
++            ssize_t w = pwrite(fd, fb_snapshot + done, fb_snapshot_len - done, done);
++            if (w <= 0)
++                break;
++            done += w;
++        }
++        say("ekran po wybudzeniu: odtworzono %zu z %zu bajtów", done, fb_snapshot_len);
++    }
++    if (!ioctl(fd, FBIOGET_VSCREENINFO, &v))
++        ioctl(fd, FBIOPAN_DISPLAY, &v);
++    ioctl(fd, FBIOBLANK, FB_BLANK_UNBLANK);
++    close(fd);
++}
+ 
+ static void suspend_now(void)
+ {
+@@ -689,10 +748,12 @@ static void suspend_now(void)
+     if (!strcmp(state, "off"))
+         return;
+     sync();
++    fb_save();
+     write_sysctl("/sys/power/state", state);   /* wraca dopiero po wybudzeniu */
+     say("wybudzenie");
+-    /* niektóre karty (np. QEMU) wracają bez trybu ekranu: ustawiamy go jeszcze raz, jak przy starcie */
+-    prepare_display();
++    /* tryb ustawiamy ponownie tylko, gdy karta wróciła z innym (np. QEMU); wymuszenie czyściło obraz */
++    prepare_display(0);
++    fb_restore();
+ }
+ 
+ static void system_keys_watcher(void)
+@@ -857,6 +918,123 @@ static void wpa_write_conf(void)
+     rename(WPA_CONF ".new", WPA_CONF);
+ }
+ 
++/*
++ * Lista sieci dla Prefs/Network (EMU:AetherOS-WiFi). Pytamy wpa_supplicant przez jego gniazdo sterujące
++ * (STATUS, SCAN, SCAN_RESULTS) i zapisujemy wynik zwykłym tekstem, bez haseł:
++ *   STATUS<tab>stan<tab>ssid          np. COMPLETED, SCANNING, DISCONNECTED
++ *   NET<tab>sygnał_dBm<tab>WPA|WEP|OPEN<tab>ssid   (każda nazwa raz, najsilniejszy nadajnik)
++ */
++#define WIFI_LIST SYSMNT "/AROS/AetherOS-WiFi"
++
++static int wpa_cmd(const char *ifname, const char *cmd, char *reply, size_t len)
++{
++    struct sockaddr_un local = { .sun_family = AF_UNIX }, dest = { .sun_family = AF_UNIX };
++    struct pollfd pf;
++    int sd, n = -1;
++
++    sd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
++    if (sd < 0)
++        return -1;
++    snprintf(local.sun_path, sizeof(local.sun_path), "/run/aetheros/wpa_ctrl_%d", (int)getpid());
++    unlink(local.sun_path);
++    snprintf(dest.sun_path, sizeof(dest.sun_path), "/run/wpa_supplicant/%s", ifname);
++    if (!bind(sd, (struct sockaddr *)&local, sizeof(local)) &&
++        !connect(sd, (struct sockaddr *)&dest, sizeof(dest)) &&
++        send(sd, cmd, strlen(cmd), 0) >= 0)
++    {
++        pf.fd = sd;
++        pf.events = POLLIN;
++        if (poll(&pf, 1, 3000) > 0)
++        {
++            n = recv(sd, reply, len - 1, 0);
++            if (n >= 0)
++                reply[n] = 0;
++        }
++    }
++    close(sd);
++    unlink(local.sun_path);
++    return n;
++}
++
++struct wifi_net { int signal; char sec[5]; char ssid[100]; };
++
++static void wifi_update_list(const char *ifname, int scan)
++{
++    static char reply[16384];
++    static struct wifi_net nets[64];
++    char state[32] = "UNKNOWN", cur[100] = "";
++    int count = 0;
++    FILE *f;
++
++    if (wpa_cmd(ifname, "STATUS", reply, sizeof(reply)) > 0)
++    {
++        for (char *l = strtok(reply, "\n"); l; l = strtok(NULL, "\n"))
++        {
++            if (!strncmp(l, "wpa_state=", 10))
++                snprintf(state, sizeof(state), "%s", l + 10);
++            else if (!strncmp(l, "ssid=", 5))
++                snprintf(cur, sizeof(cur), "%s", l + 5);
++        }
++    }
++    if (scan)
++        wpa_cmd(ifname, "SCAN", reply, sizeof(reply));   /* FAIL-BUSY, gdy już skanuje: bez znaczenia */
++    if (wpa_cmd(ifname, "SCAN_RESULTS", reply, sizeof(reply)) > 0)
++    {
++        /* bssid / frequency / signal level / flags / ssid; pierwszy wiersz to nagłówek */
++        char *save = NULL;
++        for (char *l = strtok_r(reply, "\n", &save); l; l = strtok_r(NULL, "\n", &save))
++        {
++            char *col[5];
++            int c = 0;
++            col[c++] = l;
++            for (char *q = l; *q && c < 5; q++)
++                if (*q == '\t')
++                {
++                    *q = 0;
++                    col[c++] = q + 1;
++                }
++            if (c < 5 || !strncmp(col[0], "bssid", 5) || !col[4][0])
++                continue;
++            int sig = atoi(col[2]);
++            const char *sec = (strstr(col[3], "WPA") || strstr(col[3], "RSN") || strstr(col[3], "SAE")) ? "WPA"
++                            : strstr(col[3], "WEP") ? "WEP" : "OPEN";
++            int k;
++            for (k = 0; k < count; k++)
++                if (!strcmp(nets[k].ssid, col[4]))
++                    break;
++            if (k == count)
++            {
++                if (count == 64)
++                    continue;
++                count++;
++                nets[k].signal = -1000;
++            }
++            if (sig > nets[k].signal)
++            {
++                nets[k].signal = sig;
++                snprintf(nets[k].sec, sizeof(nets[k].sec), "%s", sec);
++                snprintf(nets[k].ssid, sizeof(nets[k].ssid), "%s", col[4]);
++            }
++        }
++    }
++    /* najsilniejsze na górze */
++    for (int i = 1; i < count; i++)
++        for (int j = i; j > 0 && nets[j].signal > nets[j - 1].signal; j--)
++        {
++            struct wifi_net t = nets[j];
++            nets[j] = nets[j - 1];
++            nets[j - 1] = t;
++        }
++    f = fopen(WIFI_LIST ".new", "w");
++    if (!f)
++        return;
++    fprintf(f, "STATUS\t%s\t%s\n", state, cur);
++    for (int i = 0; i < count; i++)
++        fprintf(f, "NET\t%d\t%s\t%s\n", nets[i].signal, nets[i].sec, nets[i].ssid);
++    fclose(f);
++    rename(WIFI_LIST ".new", WIFI_LIST);
++}
++
+ /* jeden proces na wszystkie interfejsy Wi-Fi: uruchamia wpa_supplicant i odświeża go po zmianie ustawień */
+ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
+ {
+@@ -905,15 +1083,30 @@ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
+         inotify_add_watch(in, ENVARC_SYS, IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+         inotify_add_watch(in, SYSMNT "/AROS/Prefs/Env-Archive/Sys", IN_CLOSE_WRITE | IN_MOVED_TO | IN_DELETE);
+     }
+-    for (;;)
++    /* co 5 s stan i lista sieci; nowe skanowanie co 30 s, a bez połączenia co 10 s */
++    for (unsigned tick = 0;; tick++)
+     {
+         char ev[4096];
+-        if (in < 0 || read(in, ev, sizeof(ev)) <= 0)
++        ssize_t got;
++        struct pollfd pf = { .fd = in, .events = POLLIN };
++        int connected = 0;
++
++        if (poll(&pf, in >= 0 ? 1 : 0, 5000) <= 0)
+         {
+-            pause();
++            FILE *f = fopen(WIFI_LIST, "r");
++            if (f)
++            {
++                char l[64];
++                connected = fgets(l, sizeof(l), f) && strstr(l, "\tCOMPLETED\t");
++                fclose(f);
++            }
++            wifi_update_list(ifaces[0], connected ? !(tick % 6) : !(tick % 2));
+             continue;
+         }
+-        for (char *p = ev; p < ev + sizeof(ev);)
++        got = read(in, ev, sizeof(ev));
++        if (got <= 0)
++            continue;
++        for (char *p = ev; p < ev + got;)
+         {
+             struct inotify_event *ie = (struct inotify_event *)p;
+             if (!ie->len && !ie->wd)
+@@ -926,8 +1119,6 @@ static void wifi_supervisor(char ifaces[][IFNAMSIZ], int count)
+                 break;
+             }
+             p += sizeof(*ie) + ie->len;
+-            if (p >= ev + sizeof(ev))
+-                break;
+         }
+     }
+ }
+@@ -1132,7 +1323,7 @@ int aetheros_pid1_setup(void)
+     system_keys_watcher();
+     settle_sound();
+     setup_network();
+-    prepare_display();
++    prepare_display(1);
+     if (chdir(SYSMNT "/AROS") && chdir(SYSMNT))
+     {
+         say("brak katalogu AROS (partycja systemu albo Kickstart)");
+-- 
+2.43.0
+

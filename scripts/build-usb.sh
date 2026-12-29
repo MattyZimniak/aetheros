@@ -19,7 +19,9 @@ OUT=${OUT:-$TOP/image-usb}
 TARGET=${TARGET:-x280}
 VERSION=${VERSION:-1.0}
 # touchpad: Synaptics przez SMBus (RMI4) albo Elan/I2C-HID; linuxinput.hidd zamienia położenie palca na ruch
-CMDLINE=${CMDLINE:-"quiet loglevel=3 i915.fastboot=1"}
+# i915.enable_psr=0: AROS pisze prosto w framebuffer, a z PSR panel po wybudzeniu z uśpienia
+# pokazywał czarny ekran i odświeżał tylko okolice kursora
+CMDLINE=${CMDLINE:-"quiet loglevel=3 i915.fastboot=1 i915.enable_psr=0"}
 SDBOOT=${SDBOOT:-/usr/lib/systemd/boot/efi/systemd-bootx64.efi}
 
 OUT=$OUT TARGET=$TARGET "$TOP/scripts/build-image.sh" >/dev/null

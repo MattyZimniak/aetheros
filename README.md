@@ -33,6 +33,10 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   „Master” karty 0) oraz uśpienie po zamknięciu pokrywy albo Fn+4 (`/sys/power/state`). Obsługuje je ten sam
   proces co reset. `aetheros.sleep=freeze` usypia bez firmware (s2idle), `aetheros.sleep=off` wyłącza usypianie.
   X280: moduł `thinkpad_acpi`. W QEMU sprawdzona tylko głośność (QEMU nie wybudza ekranu po uśpieniu).
+  Przed uśpieniem proces 1 kopiuje obraz ekranu i po wybudzeniu zapisuje go z powrotem przez `/dev/fb0`
+  (sterownik odświeża cały ekran); na X280 jądro dostaje też `i915.enable_psr=0`.
+- **Touchpad.** Wielodotyk (sloty MT): kursor idzie za palcem, który się rusza, więc przeciąganie z wciśniętym
+  touchpadem (kciuk klika, drugi palec przesuwa) działa bez oporu. Krótkie stuknięcie = lewy przycisk.
   Stan baterii (co 15 s, „AC” przy zasilaczu) pokazuje pasek tytułu Wanderera — Linux zapisuje go
   w `EMU:AetherOS-Battery`.
 - **M2.2 — dźwięk.** AHI gra przez `alsa.audio` (ALSA, bez PulseAudio/PipeWire) na pierwszej karcie
@@ -48,7 +52,12 @@ Plan projektu (cele, architektura, SMP, ochrona pamięci, etapy): dokument „Ae
   `ENVARC:Sys/Wireless.prefs` w formacie wpa_supplicant). Proces 1 przy każdej zmianie tego pliku składa
   konfigurację w `/run` (pamięć, tylko root) i odświeża wpa_supplicant Linuksa; dziennik bez haseł
   w `aetheros-wifi.log`. Uwaga: plik ustawień leży na partycji systemu jawnym tekstem, jak w AROS.
-  Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915.
+  Firmware: Intel 8265 (X280), baza regulacji radiowej, DMC dla i915. Moduły szyfrowania `ccm`, `cmac`,
+  `aesni_intel` są ładowane z góry (bez nich WPA2 kończyło się błędem „key addition failed”).
+  **Sieci w zasięgu:** karta Wireless pokazuje stan połączenia i listę sieci (sygnał, zabezpieczenie);
+  „Connect...” albo dwuklik przenosi sieć do zapisanych i otwiera okno, w którym zostaje tylko wpisać hasło.
+  Linux skanuje co 10 s bez połączenia i co 30 s z połączeniem i zapisuje listę (bez haseł)
+  w `EMU:AetherOS-WiFi`.
   W Prefs/Network „Użyj” też przekazuje sieci Linuksowi; nie wybiera się urządzenia Wi-Fi AROS (obraz ma tylko
   `eth.device` — sterowniki kart AROS w trybie hosted zawieszały system). Tryb „ad-hoc” zostaw wyłączony.
 - **Kickstart i SYS: na SFS.** Dysk ma tylko partycję EFI i partycje Amigi:
