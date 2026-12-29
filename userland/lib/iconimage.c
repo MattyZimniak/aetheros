@@ -21,7 +21,7 @@
 #endif
 #include "../third_party/stb/stb_image.h"
 
-#define GLOW 2          /* room round the picture for the selected image's glow */
+#define GLOW 3          /* room round the picture for the selected image's glow */
 
 void aeth_icon_free(struct aeth_iconimg *ic)
 {
@@ -61,34 +61,39 @@ static void scale_into(const unsigned char *src, int sw, int sh, uint32_t *dst, 
     }
 }
 
-/* the selected look made from the normal image: brighter, with a glow in the fill colour round it */
+/* The selected look made from the normal image, as GlowIcons draw it: the picture warmer and
+ * brighter, in a golden glow that fades to orange away from its shape. */
+static const uint32_t glow_rgb[GLOW + 1] = { 0, 0xFFD470, 0xF5A838, 0xE07C20 };
+static const uint32_t glow_a[GLOW + 1] = { 0, 235, 150, 70 };
+
 static uint32_t *make_selected(const uint32_t *img, int w, int h)
 {
     uint32_t *s = malloc((size_t)w * (size_t)h * 4);
     if (!s)
         return NULL;
-    const uint32_t gr = (PEN_FILL >> 16) & 255, gg = (PEN_FILL >> 8) & 255, gb = PEN_FILL & 255;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
         {
             uint32_t p = img[y * w + x], a = p >> 24;
-            /* the nearest opaque neighbour within GLOW pixels */
-            int best = 99;
+            /* the nearest opaque pixel within GLOW (a round glow, not a square one) */
+            int best = GLOW + 1;
             for (int dy = -GLOW; dy <= GLOW; dy++)
                 for (int dx = -GLOW; dx <= GLOW; dx++)
                 {
                     int xx = x + dx, yy = y + dy;
                     if (xx < 0 || yy < 0 || xx >= w || yy >= h || (img[yy * w + xx] >> 24) < 128)
                         continue;
-                    int d = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
+                    int d2 = dx * dx + dy * dy, d = d2 <= 1 ? 1 : d2 <= 5 ? 2 : d2 <= 10 ? 3 : GLOW + 1;
                     if (d < best)
                         best = d;
                 }
-            uint32_t ga = best <= GLOW ? (best <= 1 ? 230u : 110u) : 0u;
+            uint32_t ga = best <= GLOW ? glow_a[best] : 0, gc = best <= GLOW ? glow_rgb[best] : 0;
+            uint32_t gr = (gc >> 16) & 255, gg = (gc >> 8) & 255, gb = gc & 255;
+            /* warmer and brighter: towards a pale gold */
             uint32_t r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-            r += (255 - r) * 3 / 10;
-            g += (255 - g) * 3 / 10;
-            b += (255 - b) * 3 / 10;
+            r += (255 - r) * 18 / 100;
+            g += (255 - g) * 10 / 100;
+            b = b * 94 / 100;
             /* the picture over the glow */
             uint32_t oa = a + ga * (255 - a) / 255;
             if (!oa)
@@ -99,7 +104,7 @@ static uint32_t *make_selected(const uint32_t *img, int w, int h)
             uint32_t orr = (r * a + gr * ga * (255 - a) / 255) / oa;
             uint32_t og = (g * a + gg * ga * (255 - a) / 255) / oa;
             uint32_t ob = (b * a + gb * ga * (255 - a) / 255) / oa;
-            s[y * w + x] = oa << 24 | orr << 16 | og << 8 | ob;
+            s[y * w + x] = oa << 24 | (orr > 255 ? 255 : orr) << 16 | (og > 255 ? 255 : og) << 8 | (ob > 255 ? 255 : ob);
         }
     return s;
 }

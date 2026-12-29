@@ -39,12 +39,14 @@ int main(void)
     CHECK(aeth_icon_write_info(path, a, NULL, W, H) == 0);
     CHECK(aeth_icon_from_info(path, W, H, &ic) == 0 && !ic.real_selected);
     uint32_t n = ic.img[0][18 * W + 24], s = ic.img[1][18 * W + 24];
-    CHECK(((s >> 16) & 255) > ((n >> 16) & 255) && (s & 255) > (n & 255));
+    CHECK(((s >> 16) & 255) > ((n >> 16) & 255) && ((s >> 8) & 255) > ((n >> 8) & 255));   /* warmer, brighter */
     int edge = 0;
     while (edge < W && (ic.img[0][18 * W + edge] >> 24) < 128)
         edge++;
     CHECK(edge > 2 && edge < W);
     CHECK(ic.img[0][18 * W + edge - 2] == 0 && (ic.img[1][18 * W + edge - 2] >> 24) > 0);   /* the glow */
+    uint32_t gl = ic.img[1][18 * W + edge - 1];
+    CHECK(((gl >> 16) & 255) > (gl & 255) + 60);                                         /* golden, not blue */
     CHECK(ic.img[1][0] == 0);
     aeth_icon_free(&ic);
 
