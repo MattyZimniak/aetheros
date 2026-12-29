@@ -120,6 +120,10 @@ struct ANewMenu
 int   aeth_set_menu(struct AWindow *w, const struct ANewMenu *nm);       /* NULL: no menu */
 void *aeth_menu_userdata(struct AWindow *w, uint32_t code);
 void  aeth_menu_flags(struct AWindow *w, uint32_t code, uint16_t flags); /* disable, check ... */
+/* The clipboard (text, UTF-8), kept by the display: Amiga+C / Amiga+V in programs */
+int   aeth_clip_set(const char *text, size_t len);
+char *aeth_clip_get(size_t *len);                /* malloc'd, NULL when empty */
+
 /* two clicks close enough in time for a double click (Input prefs: 0.5 s) */
 int   aeth_double_click(uint32_t s1, uint32_t m1, uint32_t s2, uint32_t m2);
 

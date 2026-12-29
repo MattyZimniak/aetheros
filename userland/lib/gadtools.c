@@ -586,6 +586,34 @@ static int string_key(struct AGadList *gl, const struct AIntuiMessage *m, struct
             ag_activate(gl, nx);
         return c == 0x1b ? 0 : report(ev, g, 0);
     }
+    int amiga = (m->Qualifier & (IEQUALIFIER_RCOMMAND | IEQUALIFIER_LCOMMAND)) != 0;
+    if (amiga && (c == 'c' || c == 'C'))
+    {
+        /* Amiga+C: the field to the clipboard (never a password) */
+        if (!g->secret)
+            aeth_clip_set(g->text, strlen(g->text));
+        return 0;
+    }
+    if (amiga && (c == 'v' || c == 'V'))
+    {
+        /* Amiga+V: the clipboard's first line at the cursor */
+        size_t len;
+        char *t = aeth_clip_get(&len);
+        if (t)
+        {
+            t[strcspn(t, "\r\n")] = 0;
+            size_t l = strlen(t), have = strlen(g->text);
+            if (g->kind != INTEGER_KIND && have + l <= (size_t)g->maxchars)
+            {
+                memmove(g->text + g->cursor + l, g->text + g->cursor, have - (size_t)g->cursor + 1);
+                memcpy(g->text + g->cursor, t, l);
+                g->cursor += (int)l;
+            }
+            free(t);
+            ag_draw(gl, g);
+        }
+        return 0;
+    }
     if (c == '\b')
     {
         int p = utf8_prev(g->text, g->cursor);

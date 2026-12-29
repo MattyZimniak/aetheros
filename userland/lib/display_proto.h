@@ -23,12 +23,15 @@ enum
     DM_INJECT_MOUSE,        /* a,b = absolute x,y; c = buttons mask (test builds) */
     DM_SET_MENU,            /* win, a = length; with a memfd holding the strip as text (display/menu.c) */
     DM_MENU_FLAGS,          /* win, a = menu code, b = flags */
+    DM_CLIP_SET,            /* a = length; with a memfd holding the text (UTF-8) */
+    DM_CLIP_GET,            /* -> DM_CLIP */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */
     DM_SCREEN,              /* c,d = screen w,h */
     DM_EVENT,               /* win, e = class, f = code, a = qualifier, b,c = mouse x,y, text = UTF-8 */
     DM_NEWSIZE,             /* win, c,d = new inner w,h; with a new buffer fd */
+    DM_CLIP,                /* a = length; with a memfd holding the clipboard (none when empty) */
 };
 
 struct dmsg

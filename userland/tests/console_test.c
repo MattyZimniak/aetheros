@@ -10,6 +10,7 @@
 
 #include <linux/input-event-codes.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -65,6 +66,44 @@ int main(int argc, char **argv)
         _exit(127);
     }
     usleep(800000);                           /* window, Shell, Shell-Startup */
+    /* the clipboard: an output line selected with the mouse, Amiga+C, then Amiga+V into a command */
+    {
+        type("Echo Zażółć gęślą jaźń\n");
+        usleep(300000);
+        struct AFont *mono = aeth_default_font(), *sf = aeth_screen_font();
+        int ix = 20 + 4, iy = 40 + sf->height + 6;
+        int ry = iy + 2 * mono->height + mono->height / 2;
+        struct dmsg mm = { .type = DM_INJECT_MOUSE, .a = ix + 2, .b = ry, .c = 0 };
+        send(mm);
+        mm.c = 1; send(mm);
+        mm.a = ix + 30 * mono->width; send(mm);
+        mm.c = 0; send(mm);
+        raw(KEY_LEFTMETA, 1); raw(KEY_C, 1); raw(KEY_C, 0); raw(KEY_LEFTMETA, 0);
+        usleep(200000);
+        size_t len;
+        char *clip = aeth_clip_get(&len);
+        if (!clip || strcmp(clip, "Zażółć gęślą jaźń"))
+        {
+            fprintf(stderr, "console: the clipboard has \"%s\"\n", clip ? clip : "(nic)");
+            kill(p, 9);
+            return 5;
+        }
+        free(clip);
+        type("Echo ");
+        raw(KEY_LEFTMETA, 1); raw(KEY_V, 1); raw(KEY_V, 0); raw(KEY_LEFTMETA, 0);
+        type(" >SYS:wklejone\n");
+        usleep(300000);
+        char path[4096], buf[64] = { 0 };
+        snprintf(path, sizeof(path), "%s/wklejone", argv[3]);
+        FILE *fp = fopen(path, "r");
+        if (!fp || !fgets(buf, sizeof(buf), fp) || strcmp(buf, "Zażółć gęślą jaźń\n"))
+        {
+            fprintf(stderr, "console: pasted \"%s\"\n", buf);
+            kill(p, 9);
+            return 6;
+        }
+        fclose(fp);
+    }
     type("Echo \"Zażółć\" >SYS:wynik\n");
     type("Dir SYS:\n");
     /* through the keymap: Echo ż>SYS:pl  with AltGr+z (Polish programmer's layout) */

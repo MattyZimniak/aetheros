@@ -41,6 +41,8 @@ static int master = -1;
 static pid_t child;
 static int dirty_y0 = 1 << 30, dirty_y1 = -1;
 static int cursor_on = 1;
+/* the selection, in cells: from (sel_x0,sel_y0) to (sel_x1,sel_y1) in reading order */
+static int sel_on, selecting, sel_x0, sel_y0, sel_x1, sel_y1;
 
 /* Workbench colours first: 0 grey background, 1 black text, 2 white, 3 blue; then the ANSI ones */
 static const uint32_t palette[] = {
@@ -99,6 +101,7 @@ static void layout(void)
 
 static void scroll_up(void)
 {
+    sel_on = selecting = 0;
     memmove(grid, grid + cols, (size_t)cols * (rows - 1) * sizeof(*grid));
     clear_cells(cols * (rows - 1), cols * rows);
     dirty_y0 = 0;
@@ -258,6 +261,132 @@ static void feed(const unsigned char *s, size_t n)
     }
 }
 
+static void sel_order(int *ax, int *ay, int *bx, int *by)
+{
+    if (sel_y0 < sel_y1 || (sel_y0 == sel_y1 && sel_x0 <= sel_x1))
+    { *ax = sel_x0; *ay = sel_y0; *bx = sel_x1; *by = sel_y1; }
+    else
+    { *ax = sel_x1; *ay = sel_y1; *bx = sel_x0; *by = sel_y0; }
+}
+
+static int in_sel(int x, int y)
+{
+    if (!sel_on)
+        return 0;
+    int ax, ay, bx, by;
+    sel_order(&ax, &ay, &bx, &by);
+    if (y < ay || y > by)
+        return 0;
+    if (y == ay && x < ax)
+        return 0;
+    if (y == by && x > bx)
+        return 0;
+    return 1;
+}
+
+static void sel_dirty(void)
+{
+    int ax, ay, bx, by;
+    sel_order(&ax, &ay, &bx, &by);
+    mark(ay);
+    mark(by);
+}
+
+static int put_utf8(char *o, uint32_t ch)
+{
+    if (ch < 0x80) { o[0] = (char)ch; return 1; }
+    if (ch < 0x800) { o[0] = (char)(0xC0 | (ch >> 6)); o[1] = (char)(0x80 | (ch & 0x3F)); return 2; }
+    if (ch < 0x10000) { o[0] = (char)(0xE0 | (ch >> 12)); o[1] = (char)(0x80 | ((ch >> 6) & 0x3F)); o[2] = (char)(0x80 | (ch & 0x3F)); return 3; }
+    o[0] = (char)(0xF0 | (ch >> 18)); o[1] = (char)(0x80 | ((ch >> 12) & 0x3F)); o[2] = (char)(0x80 | ((ch >> 6) & 0x3F)); o[3] = (char)(0x80 | (ch & 0x3F));
+    return 4;
+}
+
+/* the selected text to the clipboard: lines without their trailing spaces */
+static void copy_selection(void)
+{
+    if (!sel_on)
+        return;
+    int ax, ay, bx, by;
+    sel_order(&ax, &ay, &bx, &by);
+    char *t = malloc((size_t)(by - ay + 1) * (size_t)(cols * 4 + 1) + 1);
+    size_t len = 0;
+    for (int y = ay; y <= by; y++)
+    {
+        int x0 = y == ay ? ax : 0, x1 = y == by ? bx : cols - 1;
+        size_t line_start = len, last = len;
+        for (int x = x0; x <= x1; x++)
+        {
+            len += (size_t)put_utf8(t + len, grid[y * cols + x].ch);
+            if (grid[y * cols + x].ch != ' ')
+                last = len;
+        }
+        len = last > line_start ? last : line_start;
+        if (y < by)
+            t[len++] = '\n';
+    }
+    aeth_clip_set(t, len);
+    free(t);
+}
+
+/* the clipboard into the program, as typed (new lines as Return) */
+static void paste(void)
+{
+    size_t len;
+    char *t = aeth_clip_get(&len);
+    if (!t)
+        return;
+    for (size_t i = 0; i < len; i++)
+        if (t[i] == '\n')
+            t[i] = '\r';
+    size_t off = 0;
+    while (off < len)
+    {
+        ssize_t w = write(master, t + off, len - off);
+        if (w <= 0)
+            break;
+        off += (size_t)w;
+    }
+    free(t);
+}
+
+static void mouse(struct AIntuiMessage *m)
+{
+    int x = m->MouseX / font->width, y = m->MouseY / font->height;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= cols) x = cols - 1;
+    if (y >= rows) y = rows - 1;
+    if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTDOWN)
+    {
+        if (sel_on)
+        {
+            sel_dirty();
+            dirty_y0 = 0;
+            dirty_y1 = rows - 1;
+        }
+        sel_on = 0;
+        selecting = 1;
+        sel_x0 = sel_x1 = x;
+        sel_y0 = sel_y1 = y;
+    }
+    else if (m->Class == IDCMP_MOUSEMOVE && selecting)
+    {
+        int old0 = sel_y1 < sel_y0 ? sel_y1 : sel_y0, old1 = sel_y1 > sel_y0 ? sel_y1 : sel_y0;
+        sel_x1 = x;
+        sel_y1 = y;
+        sel_on = sel_x1 != sel_x0 || sel_y1 != sel_y0;
+        mark(old0);
+        mark(old1);
+        sel_dirty();
+        for (int r = old0 < y ? old0 : y; r <= (old1 > y ? old1 : y); r++)
+            mark(r);
+    }
+    else if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == SELECTUP)
+        selecting = 0;
+    else if (m->Class == IDCMP_MOUSEBUTTONS && m->Code == MIDDLEDOWN)
+        paste();
+}
+
 static void render(void)
 {
     if (dirty_y1 < 0)
@@ -270,7 +399,7 @@ static void render(void)
         for (int x = 0; x < cols; x++)
         {
             struct cell *c = &grid[y * cols + x];
-            int inv = (c->attr & 2) || (cursor_on && x == cx && y == cy);
+            int inv = (c->attr & 2) || (cursor_on && x == cx && y == cy) || in_sel(x, y);
             uint32_t fg = palette[c->fg], bg = palette[c->bg];
             if (inv) { uint32_t t = fg; fg = bg == palette[0] ? palette[3] : bg; bg = t; if (cursor_on && x == cx && y == cy) { bg = palette[3]; fg = palette[2]; } }
             rp->apen = bg;
@@ -366,7 +495,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "Console: brak ekranu (aether-display) albo czcionki\n");
         return 20;
     }
-    win = aeth_open_window(x, y, w, h, title, WFLG_STANDARD, IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE);
+    win = aeth_open_window(x, y, w, h, title, WFLG_STANDARD, IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE |
+                                                                            IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE);
     if (!win)
         return 20;
     win->rp.font = font;
@@ -436,6 +566,19 @@ int main(int argc, char **argv)
                 }
                 else if (m->Class == IDCMP_NEWSIZE)
                     layout();
+                else if (m->Class == IDCMP_MOUSEBUTTONS || m->Class == IDCMP_MOUSEMOVE)
+                    mouse(m);
+                else if (m->Class == IDCMP_VANILLAKEY && (m->Qualifier & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)) &&
+                         (m->Text[0] == 'c' || m->Text[0] == 'C' || m->Text[0] == 'v' || m->Text[0] == 'V'))
+                {
+                    /* Amiga+C / Amiga+V: the clipboard, as the Amiga console */
+                    if (m->Text[0] == 'c' || m->Text[0] == 'C')
+                        copy_selection();
+                    else
+                        paste();
+                }
+                else if (m->Class == IDCMP_RAWKEY && (m->Qualifier & (IEQUALIFIER_LCOMMAND | IEQUALIFIER_RCOMMAND)))
+                    ;               /* Amiga+key: not for the program */
                 else
                     send_key(m);
             }

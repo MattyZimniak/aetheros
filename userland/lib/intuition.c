@@ -407,3 +407,46 @@ int aeth_double_click(uint32_t s1, uint32_t m1, uint32_t s2, uint32_t m2)
     long long d = ((long long)s2 - s1) * 1000000LL + ((long long)m2 - m1);
     return d >= 0 && d < 500000;
 }
+
+/* ------------------------------------------------------------------ clipboard */
+
+int aeth_clip_set(const char *text, size_t len)
+{
+    if (aeth_intuition_open() < 0)
+        return -1;
+    int fd = memfd_create("aether-clip", MFD_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int rc = -1;
+    if (write(fd, text, len) == (ssize_t)len)
+    {
+        struct dmsg m = { .type = DM_CLIP_SET, .a = (int32_t)len };
+        rc = send_dmsg_fd(&m, fd);
+    }
+    close(fd);
+    return rc;
+}
+
+char *aeth_clip_get(size_t *len)
+{
+    struct dmsg m = { .type = DM_CLIP_GET };
+    int fd = -1;
+    if (len)
+        *len = 0;
+    if (aeth_intuition_open() < 0 || send_dmsg(&m) < 0 || wait_reply(DM_CLIP, &m, &fd) < 0)
+        return NULL;
+    char *t = NULL;
+    if (fd >= 0 && m.a > 0)
+    {
+        t = malloc((size_t)m.a + 1);
+        ssize_t got = pread(fd, t, (size_t)m.a, 0);
+        if (got < 0)
+            got = 0;
+        t[got] = 0;
+        if (len)
+            *len = (size_t)got;
+    }
+    if (fd >= 0)
+        close(fd);
+    return t;
+}

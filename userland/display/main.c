@@ -83,6 +83,8 @@ static int grab_dx, grab_dy, size_w, size_h;
 static struct win *menu_win;
 static struct menustate mst = { -1, -1, -1 };
 static int mbx, mby, mbw, mbh;      /* the box drawn last */
+static char *clip;                  /* the clipboard */
+static size_t clip_len;
 
 /* ------------------------------------------------------------------ geometry */
 
@@ -570,6 +572,38 @@ static void client_msg(int ci)
             w->menu = NULL;
         }
         break;
+    case DM_CLIP_SET:
+        /* the clipboard: text, kept by the display for every program */
+        if (mfd >= 0 && m.a >= 0 && m.a <= 16 * 1024 * 1024)
+        {
+            char *t = malloc((size_t)m.a + 1);
+            ssize_t got = m.a ? pread(mfd, t, (size_t)m.a, 0) : 0;
+            if (got >= 0)
+            {
+                t[got] = 0;
+                free(clip);
+                clip = t;
+                clip_len = (size_t)got;
+            }
+            else
+                free(t);
+        }
+        break;
+    case DM_CLIP_GET:
+    {
+        struct dmsg r = { .type = DM_CLIP, .a = 0 };
+        int cfd = -1;
+        if (clip_len)
+        {
+            cfd = memfd_create("aether-clip", MFD_CLOEXEC);
+            if (cfd >= 0 && write(cfd, clip, clip_len) == (ssize_t)clip_len)
+                r.a = (int32_t)clip_len;
+        }
+        send_msg(ci, &r, r.a ? cfd : -1);
+        if (cfd >= 0)
+            close(cfd);
+        break;
+    }
     case DM_MENU_FLAGS:
         if (w && w->menu)
             menu_set_flags(w->menu, (uint32_t)m.a, (uint16_t)m.b);
