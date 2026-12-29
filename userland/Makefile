@@ -24,11 +24,12 @@ SYSPROGS := $(patsubst system/%.c,$(BUILD)/System/%,$(wildcard system/*.c))
 PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS)
 
 DISPSRC := $(wildcard display/*.c)
+DISPPKG := libdrm libinput libudev xkbcommon
 .DEFAULT_GOAL := all
 
 $(BUILD)/System/aether-display: $(DISPSRC) display/display.h lib/display_proto.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(shell pkg-config --cflags libdrm) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs libdrm) $(GFXLIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(DISPPKG)) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs $(DISPPKG)) $(GFXLIBS) $(LDFLAGS)
 
 all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
 

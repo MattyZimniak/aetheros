@@ -579,9 +579,17 @@ static void client_msg(int ci)
     case DM_INJECT_KEY:
         if (testing)
         {
-            /* test keys: letters and digits as US, no qualifiers beyond those injected */
+            /* test keys: with text, that text; without, through the keymap (xkbcommon) */
             static uint32_t tq;
             const char *t = m.text[0] ? m.text : NULL;
+            if (!t)
+            {
+                static char kt[16];
+                uint32_t q;
+                in_test_key(m.a, m.b, kt, sizeof(kt), &q);
+                key(m.a, m.b, q, m.b && kt[0] ? kt : NULL);
+                break;
+            }
             if (m.a == KEY_LEFTSHIFT) { if (m.b) tq |= IEQUALIFIER_LSHIFT; else tq &= ~IEQUALIFIER_LSHIFT; }
             if (m.a == KEY_LEFTCTRL) { if (m.b) tq |= IEQUALIFIER_CONTROL; else tq &= ~IEQUALIFIER_CONTROL; }
             key(m.a, m.b, tq, m.b ? t : NULL);
@@ -868,6 +876,7 @@ int main(int argc, char **argv)
     }
     chmod(a.sun_path, 0666);
 
+    in_set_screen(out.width, out.height);
     in_open();
     damage(0, 0, out.width, out.height);
     compose();
@@ -926,6 +935,14 @@ int main(int argc, char **argv)
                 {
                     if (ev[j].type == IN_MOTION)
                         pointer_to(px + ev[j].dx, py + ev[j].dy);
+                    else if (ev[j].type == IN_ABS)
+                        pointer_to(ev[j].dx, ev[j].dy);
+                    else if (ev[j].type == IN_SCROLL)
+                        for (int s = 0; s < abs(ev[j].dy); s++)
+                        {
+                            key(ev[j].dy < 0 ? NM_WHEEL_UP : NM_WHEEL_DOWN, 1, ev[j].qual, NULL);
+                            key(ev[j].dy < 0 ? NM_WHEEL_UP : NM_WHEEL_DOWN, 0, ev[j].qual, NULL);
+                        }
                     else if (ev[j].type == IN_BUTTON)
                         button(ev[j].code, ev[j].down);
                     else if (ev[j].type == IN_KEY)

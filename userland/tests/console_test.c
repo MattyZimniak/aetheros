@@ -36,6 +36,12 @@ static void type(const char *s)
     }
 }
 
+static void raw(int code, int down)
+{
+    struct dmsg m = { .type = DM_INJECT_KEY, .a = code, .b = down };
+    send(m);
+}
+
 static void shot(const char *prefix, const char *name)
 {
     struct dmsg m = { .type = DM_SCREENSHOT };
@@ -61,6 +67,10 @@ int main(int argc, char **argv)
     usleep(800000);                           /* window, Shell, Shell-Startup */
     type("Echo \"Zażółć\" >SYS:wynik\n");
     type("Dir SYS:\n");
+    /* through the keymap: Echo ż>SYS:pl  with AltGr+z (Polish programmer's layout) */
+    type("Echo ");
+    raw(KEY_RIGHTALT, 1); raw(KEY_Z, 1); raw(KEY_Z, 0); raw(KEY_RIGHTALT, 0);
+    type(" >SYS:pl\n");
     usleep(500000);
     shot(argv[2], "1-shell");
 
@@ -77,6 +87,17 @@ int main(int argc, char **argv)
         kill(p, 9);
         return 2;
     }
+
+    char pl[4096], buf[16] = { 0 };
+    snprintf(pl, sizeof(pl), "%s/pl", argv[3]);
+    FILE *fp = fopen(pl, "r");
+    if (!fp || !fgets(buf, sizeof(buf), fp) || strcmp(buf, "\xc5\xbc\n"))
+    {
+        fprintf(stderr, "console: AltGr+z gave \"%s\", not ż\n", buf);
+        kill(p, 9);
+        return 4;
+    }
+    fclose(fp);
 
     /* the close gadget at the window's top left: EndCLI, the Console ends */
     struct dmsg m = { .type = DM_INJECT_MOUSE, .a = 28, .b = 48, .c = 1 };

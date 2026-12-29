@@ -5,6 +5,7 @@
 #ifndef AETHER_DISPLAY_H
 #define AETHER_DISPLAY_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* ---- output (backend.c) */
@@ -30,15 +31,18 @@ struct input_event_out
     int type;                  /* IN_KEY, IN_MOTION, IN_BUTTON */
     int code;                  /* key: Linux key code; button: 0 left 1 right 2 middle */
     int down;                  /* key and button */
-    int dx, dy;                /* motion */
+    int dx, dy;                /* motion; IN_ABS: the position; IN_SCROLL: dy steps (+ = down) */
     uint32_t qual;             /* qualifiers after this event */
     char text[8];              /* key down: the character, UTF-8 */
 };
-enum { IN_KEY = 1, IN_MOTION, IN_BUTTON };
+enum { IN_KEY = 1, IN_MOTION, IN_BUTTON, IN_ABS, IN_SCROLL };
 
-int  in_open(void);                                    /* opens /dev/input/event*; returns how many */
+int  in_open(void);                                    /* libinput (udev or /dev/input), xkbcommon */
 int  in_fds(int *fds, int max);
 int  in_read(int fd, struct input_event_out *ev, int max);   /* events decoded from this fd */
-void in_rescan(void);                                  /* devices added later (USB) */
+void in_rescan(void);                                  /* without udev: devices added later */
+void in_set_screen(int w, int h);                      /* for absolute pointers */
+void in_suspend(int on);
+void in_test_key(int code, int down, char *text, size_t size, uint32_t *q);   /* test mode */                               /* release the devices (sleep, VT switch) */
 
 #endif

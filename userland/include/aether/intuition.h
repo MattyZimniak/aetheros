@@ -44,7 +44,11 @@
 #define IEQUALIFIER_RALT      0x0020
 #define IEQUALIFIER_LCOMMAND  0x0040     /* left Amiga  (left Windows key)        */
 #define IEQUALIFIER_RCOMMAND  0x0080     /* right Amiga (right Windows / Menu key) */
+#define IEQUALIFIER_REPEAT    0x0200     /* the key is repeating (held down)      */
 #define IEQUALIFIER_RELEASE   0x8000     /* in Code: the key went up              */
+/* the mouse wheel and two-finger scrolling arrive as RAWKEY with these codes (NewMouse) */
+#define NM_WHEEL_UP           177        /* KEY_SCROLLUP   */
+#define NM_WHEEL_DOWN         178        /* KEY_SCROLLDOWN */
 
 /* Mouse codes in MOUSEBUTTONS */
 #define SELECTDOWN  0x68
