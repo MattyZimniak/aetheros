@@ -352,6 +352,37 @@ static void settle_input(void)
     say("urządzenia wejścia: %d", last);
 }
 
+/* udev: device names and properties (libinput needs them), hotplug, firmware. The initramfs
+ * carries systemd-udevd with a short set of rules; without it, aether-display opens the
+ * input devices itself. */
+static void run_wait(char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid == 0)
+    {
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    int st;
+    if (pid > 0)
+        waitpid(pid, &st, 0);
+}
+
+static void start_udev(void)
+{
+    if (access("/usr/lib/systemd/systemd-udevd", X_OK))
+        return;
+    char *d[] = { "/usr/lib/systemd/systemd-udevd", "--daemon", "--resolve-names=never", NULL };
+    char *t1[] = { "/usr/bin/udevadm", "trigger", "--type=subsystems", "--action=add", NULL };
+    char *t2[] = { "/usr/bin/udevadm", "trigger", "--type=devices", "--action=add", NULL };
+    char *s[] = { "/usr/bin/udevadm", "settle", "--timeout=8", NULL };
+    run_wait(d);
+    run_wait(t1);
+    run_wait(t2);
+    run_wait(s);
+    say("udev gotowy");
+}
+
 static void start_log(void)
 {
     char path[340];
@@ -610,7 +641,18 @@ static void suspend_now(void)
     sync();
     write_sysctl("/sys/power/state", state);   /* wraca dopiero po wybudzeniu */
     say("wybudzenie");
-    /* aether-display odświeża ekran sam (sygnał o wybudzeniu: etap N2) */
+    /* aether-display sets the mode again and redraws (this runs in the keys watcher: the pid from
+     * the file aether-display writes) */
+    FILE *pf = fopen(RUNDIR "/display.pid", "r");
+    int dpid = 0;
+    if (pf)
+    {
+        if (fscanf(pf, "%d", &dpid) != 1)
+            dpid = 0;
+        fclose(pf);
+    }
+    if (dpid > 1)
+        kill(dpid, SIGUSR1);
 }
 
 static void system_keys_watcher(void)
@@ -1169,6 +1211,72 @@ static pid_t start_on_console(const char *path, char *const argv[])
     _exit(127);
 }
 
+/* ---- the screen (N2): aether-display, then the Initial CLI in a Console window */
+static pid_t display = -1;
+
+static pid_t spawn_detached(const char *path, char *const argv[])
+{
+    pid_t pid = fork();
+    if (pid != 0)
+        return pid;
+    setsid();
+    int fd = open("/dev/null", O_RDWR);
+    if (fd >= 0)
+    {
+        dup2(fd, 0);
+        if (fd > 2)
+            close(fd);
+    }
+    signal(SIGINT, SIG_DFL);
+    if (chdir(SYSMNT "/SYS"))
+        _exit(1);
+    setenv("PATH", SYSMNT "/SYS/C:/bin", 1);
+    setenv("HOME", SYSMNT "/SYS", 1);
+    setenv("LANG", "C.UTF-8", 1);
+    execv(path, argv);
+    _exit(127);
+}
+
+static int start_display(void)
+{
+    static char *dv[] = { "aether-display", NULL };
+    char sock[] = RUNDIR "/display";
+    if (access(SYSMNT "/SYS/System/aether-display", X_OK) || cmdline_arg("aetheros.text", (char[8]){0}, 8))
+        return -1;
+    unlink(sock);
+    if (cmdline_arg("aetheros.debug", (char[8]){0}, 8))
+        setenv("AETHER_DEBUG", "1", 1);
+    display = spawn_detached(SYSMNT "/SYS/System/aether-display", dv);
+    for (int i = 0; i < 50; i++)
+    {
+        struct stat st;
+        if (stat(sock, &st) == 0)
+        {
+            say("aether-display gotowy");
+            return 0;
+        }
+        int ws;
+        if (waitpid(display, &ws, WNOHANG) == display)
+            break;
+        struct timespec ts = { 0, 100 * 1000 * 1000 };
+        nanosleep(&ts, NULL);
+    }
+    say("aether-display nie wystartował, zostaje konsola tekstowa");
+    kill(display, SIGKILL);
+    display = -1;
+    return -1;
+}
+
+/* the Initial CLI: a Console window with the Shell; first the Startup-Sequence, then interactive */
+static pid_t start_window_shell(int startup_sequence)
+{
+    static char *first[] = { "Console", "WINDOW=CON:0/24/720/360/AetherOS Shell", "C:Shell", "FROM", "S:Startup-Sequence", NULL };
+    static char *next[] = { "Console", "WINDOW=CON:0/24/720/360/AetherOS Shell", "C:Shell", NULL };
+    if (access(SYSMNT "/SYS/System/Console", X_OK))
+        return -1;
+    return spawn_detached(SYSMNT "/SYS/System/Console", startup_sequence ? first : next);
+}
+
 /* S:Startup-Sequence in the AetherOS Shell */
 static pid_t start_startup(void)
 {
@@ -1223,20 +1331,39 @@ int main(int argc, char **argv)
     sigaction(SIGCHLD, &sa, NULL);
 
     load_modules();
+    start_udev();
     mount_esp();
     if (!cmdline_arg("aetheros.nolog", (char[8]){0}, 8))
         start_log();
     write_sysctl("/proc/sys/vm/dirty_expire_centisecs", "500");
     mount_volumes();
     amiga_devices();
+    /* ENVARC: -> ENV:, as the Amiga Startup-Sequence does first; the screen reads its settings there */
+    {
+        char *cp[] = { SYSMNT "/SYS/C/Copy", "ENVARC:", "ENV:", "ALL", "QUIET", NULL };
+        if (!access(cp[0], X_OK))
+            run_wait(cp);
+    }
+    /* LIBS: holds the shared libraries of SYS:System programs (display, fonts, input) */
+    setenv("LD_LIBRARY_PATH", SYSMNT "/SYS/Libs", 1);
+    setenv("LANG", "C.UTF-8", 1);
     settle_input();
     system_keys_watcher();
     settle_sound();
     setup_network();
 
     say("start S:Startup-Sequence");
-    startup = start_startup();
     pid_t console = -1;
+    int windowed = start_display() == 0;
+    if (windowed)
+    {
+        startup = -1;
+        console = start_window_shell(1);
+        if (console < 0)
+            windowed = 0;
+    }
+    if (!windowed)
+        startup = start_startup();
 
     /* proces 1 sprząta zakończone procesy; koniec startu nie wyłącza komputera — robi to klawisz zasilania */
     for (;;)
@@ -1248,7 +1375,19 @@ int main(int argc, char **argv)
             pause();
             continue;
         }
-        if (pid == startup)
+            if (pid == display && display > 0)
+        {
+            say("aether-display zakończony (%d), start ponownie", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
+            sleep(1);
+            if (start_display() == 0)
+            {
+                if (console > 0)
+                    kill(console, SIGTERM);
+            }
+            else
+                display = -1;
+        }
+        else if (pid == startup)
         {
             say("Startup-Sequence zakończona (%d)", WIFEXITED(st) ? WEXITSTATUS(st) : -1);
             startup = -1;
@@ -1256,8 +1395,8 @@ int main(int argc, char **argv)
         }
         else if (pid == console)
         {
-            sleep(1);                  /* EndCLI: a new Shell, not a dead console */
-            console = start_console_shell();
+            sleep(1);                  /* EndCLI: a new Shell, not a dead console (until Workbench, N3) */
+            console = display > 0 ? start_window_shell(0) : start_console_shell();
         }
     }
 }

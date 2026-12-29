@@ -6,7 +6,8 @@
 #
 # Wynik w OUT (domyślnie image-aether-$TARGET):
 #   Kickstart.efi      jądro Ubuntu + initramfs: aether-init jako proces 1, moduły, firmware, busybox (DHCP)
-#   sys.img            partycja AETHEROS_SYS (ext4, etykieta AETHEROS_SYS): C:, S:, Libs:, Prefs, Devs:
+#   sys.img            partycja AETHEROS_SYS (ext4, etykieta AETHEROS_SYS): C:, S:, Libs:, Prefs, Devs:,
+#                      System/aether-display i Console, Fonts (DejaVu, Terminus), Devs/Keymaps/xkb
 #   aether-usb.img     GPT: EFI (FAT32 AETHEROS) + AETHEROS_SYS + AETHEROS_WORK
 set -eu
 
@@ -54,12 +55,33 @@ cp "$TOP/userland/init/udhcpc.script" "$I/etc/aether/udhcpc.script"
 chmod 755 "$I/etc/aether/udhcpc.script"
 ln -s /run/aether/resolv.conf "$I/etc/resolv.conf"
 
+# udev: nazwy i właściwości urządzeń dla libinput, hotplug; krótki zestaw reguł
+mkdir -p "$I/usr/bin" "$I/usr/lib/systemd" "$I/usr/lib/udev/rules.d" "$I/etc/udev" "$I/usr/share/libinput"
+cp -L /usr/bin/udevadm "$I/usr/bin/udevadm"
+ln -s ../../bin/udevadm "$I/usr/lib/systemd/systemd-udevd"
+copy_libs() {
+    ldd "$1" | awk '/=> \//{print $3}' | while read -r l; do
+        case "$(basename "$l")" in libc.so.6|libm.so.6|ld-linux-x86-64.so.2) ;; *) cp -Ln "$l" "$2/" 2>/dev/null || true ;; esac
+    done
+}
+copy_libs /usr/bin/udevadm "$I/lib/x86_64-linux-gnu"
+for r in 50-udev-default 60-drm 60-evdev 60-input-id 60-persistent-input 70-mouse 70-touchpad 70-power-switch \
+         80-libinput-device-groups 90-libinput-fuzz-override; do
+    for d in /usr/lib/udev/rules.d /lib/udev/rules.d; do
+        [ -f "$d/$r.rules" ] && { cp "$d/$r.rules" "$I/usr/lib/udev/rules.d/"; break; }
+    done
+done
+for h in libinput-device-group libinput-fuzz-extract libinput-fuzz-to-zero; do
+    [ -x /usr/lib/udev/$h ] && cp /usr/lib/udev/$h "$I/usr/lib/udev/" && copy_libs /usr/lib/udev/$h "$I/lib/x86_64-linux-gnu"
+done
+cp /usr/share/libinput/*.quirks "$I/usr/share/libinput/"
+
 case "$TARGET" in
     x280) MODS=${MODS:-"i915 nvme xhci_pci usb_storage uas usbhid hid_generic hid_multitouch i2c_i801 rmi_smbus elan_i2c i2c_hid_acpi psmouse iwlmvm ccm cmac aesni_intel libarc4 r8152 cdc_ether thinkpad_acpi"}
           FW=${FW:-"iwlwifi-8265-36.ucode i915/kbl_dmc_ver1_04.bin regulatory.db regulatory.db.p7s"}
           WIFI=1
           SND_MODS="snd_hda_intel snd_hda_codec_realtek snd_hda_codec_hdmi" ;;
-    *)    MODS=${MODS:-"bochs psmouse xhci_pci usb_storage uas virtio_net"}
+    *)    MODS=${MODS:-"bochs psmouse xhci_pci usb_storage uas usbhid hid_generic virtio_net"}
           FW=""
           WIFI=0
           SND_MODS="snd_hda_intel snd_hda_codec_generic" ;;
@@ -96,6 +118,34 @@ S=$W/sys
 mkdir -p "$S/C" "$S/S" "$S/L" "$S/Libs" "$S/Devs/DOSDrivers" "$S/Fonts" "$S/Locale" "$S/Prefs/Env-Archive/Sys" \
          "$S/System" "$S/Utilities" "$S/Tools"
 cp "$U"/C/* "$S/C/"
+
+# ekran (N2): aether-display, Console; ich biblioteki w LIBS: (SYS:Libs, LD_LIBRARY_PATH z aether-init)
+cp "$U/System/aether-display" "$U/System/Console" "$S/System/"
+for p in "$U/System/aether-display" "$U/System/Console"; do copy_libs "$p" "$S/Libs"; done
+cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$S/Fonts/"
+cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
+mkdir -p "$S/Devs/Keymaps"
+cp -a /usr/share/X11/xkb "$S/Devs/Keymaps/xkb"
+cat > "$S/Prefs/Env-Archive/Sys/keyboard.prefs" <<'EOS'
+; AetherOS: klawiatura (układy XKB z DEVS:Keymaps/xkb)
+layout=pl
+repeat_delay=400
+repeat_rate=25
+EOS
+cat > "$S/Prefs/Env-Archive/Sys/pointer.prefs" <<'EOS'
+; AetherOS: mysz i touchpad (libinput)
+tap=1
+tap_drag=1
+natural_scroll=0
+accel=0.0
+; dwt=1 blokuje touchpad podczas pisania
+dwt=0
+EOS
+cat > "$S/Prefs/Env-Archive/Sys/font.prefs" <<'EOS'
+; AetherOS: czcionka systemowa (Shell, tekst) i ekranowa (tytuły, menu)
+system=DejaVuSansMono.ttf/14
+screen=DejaVuSans.ttf/13
+EOS
 cat > "$S/S/Startup-Sequence" <<'EOS'
 ; AetherOS Startup-Sequence
 FailAt 21

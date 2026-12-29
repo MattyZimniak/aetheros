@@ -877,6 +877,14 @@ int main(int argc, char **argv)
         return 1;
     }
     chmod(a.sun_path, 0666);
+    char pidfile[300];
+    snprintf(pidfile, sizeof(pidfile), "%s/display.pid", aeth_rundir());
+    FILE *pf = fopen(pidfile, "w");
+    if (pf)
+    {
+        fprintf(pf, "%d\n", (int)getpid());
+        fclose(pf);
+    }
 
     in_set_screen(out.width, out.height);
     in_open();

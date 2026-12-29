@@ -39,3 +39,21 @@ Pełny plan: dokument „AetherOS — plan projektu”. Ten plik streszcza decyz
 | N7 | obraz USB/ISO, instalator, aktualizacje |
 
 M4 (SMP wewnątrz AROS) wstrzymane — stan w `docs/m4-smp.md`.
+
+## Technologie (decyzja 29.12.2026: „wszystko na nowoczesnych technologiach”)
+
+Wygląd i zachowanie zostają amigowe, pod spodem obecne standardy Linuksa:
+
+- **Ekran:** własny protokół AetherOS (gniazdo SEQPACKET), bez Waylanda pod spodem; programy Linuksa
+  w N5 przez osobny ekran Wayland. DRM/KMS z dwoma buforami i page flipem (bez rwania),
+  sprzętowy kursor; fbdev jako awaryjny.
+- **Bufory okien:** memfd z pieczęciami (F_SEAL_SHRINK/GROW), sprawdzane po obu stronach; dma-buf
+  dojdzie razem z GPU.
+- **Czcionki:** FreeType + HarfBuzz (TTF/OTF, wygładzanie, kształtowanie, pełny Unicode). Czcionka
+  systemowa DejaVu Sans Mono 14, ekranowa DejaVu Sans 13, zmiana w ENV:Sys/font.prefs; Terminus PSF
+  jako awaryjna.
+- **Wejście:** libinput (udev, hotplug, tap, akceleracja, przewijanie dwoma palcami, TrackPoint)
+  i xkbcommon (układy XKB z DEVS:Keymaps/xkb, domyślnie „pl”). Ustawienia: ENV:Sys/keyboard.prefs
+  i ENV:Sys/pointer.prefs. „Disable while typing” domyślnie wyłączone.
+- **udev:** systemd-udevd w initramfs z krótkim zestawem reguł.
+- **Tekst:** UTF-8 wszędzie (LANG=C.UTF-8, IUTF8 w terminalach, kolumny liczone w znakach).

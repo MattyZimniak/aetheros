@@ -106,12 +106,13 @@ static int keymap_open(void)
     struct xkb_rule_names names = { .rules = "evdev", .model = kb_model, .layout = kb_layout,
                                     .variant = kb_variant[0] ? kb_variant : NULL,
                                     .options = kb_options[0] ? kb_options : NULL };
-    xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
-    if (!xkb)
-        return -1;
     /* the XKB data: SYS:Devs/Keymaps/xkb in AetherOS, else the usual Linux place */
     char host[AETHER_PATH_MAX];
-    if (aeth_resolve("DEVS:Keymaps/xkb", ARF_EXISTING, host, sizeof(host)) == 0)
+    int ours = aeth_resolve("DEVS:Keymaps/xkb", ARF_EXISTING, host, sizeof(host)) == 0;
+    xkb = xkb_context_new(ours ? XKB_CONTEXT_NO_DEFAULT_INCLUDES : XKB_CONTEXT_NO_FLAGS);
+    if (!xkb)
+        return -1;
+    if (ours)
         xkb_context_include_path_append(xkb, host);
     keymap = xkb_keymap_new_from_names(xkb, &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
     if (!keymap)
@@ -250,6 +251,15 @@ int in_open(void)
         li = libinput_path_create_context(&iface, NULL);
         in_rescan();
     }
+    fprintf(stderr, "aether-display: wejście przez libinput (%s), klawiatura %s%s%s\n",
+            use_udev ? "udev" : "/dev/input", kb_layout, kb_variant[0] ? " " : "", kb_variant);
+    if (li)
+    {
+        /* the devices present now: their DEVICE_ADDED events are queued already, and the fd will
+         * not wake poll for them */
+        struct input_event_out tmp[64];
+        in_read(libinput_get_fd(li), tmp, 64);
+    }
     return li ? 1 : 0;
 }
 
@@ -335,6 +345,9 @@ static void keyboard(struct libinput_event_keyboard *k, struct libinput_device *
     o->code = code;
     o->down = down;
     o->qual = qual;
+    if (getenv("AETHER_DEBUG"))
+        fprintf(stderr, "aether-display: klawisz %d %s qual %04x tekst \"%s\"\n", code, down ? "wciśnięty" : "puszczony",
+                qual, o->text);
     if (code == KEY_CAPSLOCK || code == KEY_NUMLOCK || code == KEY_SCROLLLOCK)
         update_leds(dev);
     if (down)
@@ -384,8 +397,15 @@ int in_read(int fd, struct input_event_out *out, int max)
         switch (libinput_event_get_type(e))
         {
         case LIBINPUT_EVENT_DEVICE_ADDED:
-            configure(libinput_event_get_device(e));
+        {
+            struct libinput_device *d = libinput_event_get_device(e);
+            fprintf(stderr, "aether-display: wejście %s%s%s%s\n", libinput_device_get_name(d),
+                    libinput_device_has_capability(d, LIBINPUT_DEVICE_CAP_KEYBOARD) ? " [klawiatura]" : "",
+                    libinput_device_has_capability(d, LIBINPUT_DEVICE_CAP_POINTER) ? " [wskaźnik]" : "",
+                    libinput_device_config_tap_get_finger_count(d) > 0 ? " [touchpad]" : "");
+            configure(d);
             break;
+        }
         case LIBINPUT_EVENT_KEYBOARD_KEY:
             keyboard(libinput_event_get_keyboard_event(e), libinput_event_get_device(e), out, &n, max);
             break;
