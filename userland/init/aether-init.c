@@ -1326,6 +1326,7 @@ static void start_wayland(void)
     mkdir(RUNDIR "/xdg", 0700);
     setenv("XDG_RUNTIME_DIR", RUNDIR "/xdg", 1);
     setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+    setenv("DISPLAY", ":0", 1);              /* Xwayland's: /tmp is new at each start, :0 is free */
     wayland = spawn_detached(SYSMNT "/SYS/System/aether-wayland", wv);
 }
 

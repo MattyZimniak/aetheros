@@ -685,6 +685,7 @@ static pid_t spawn(const char *dir, char *const argv[])
     if (pid != 0)
         return pid;
     setsid();
+    signal(SIGCHLD, SIG_DFL);          /* ours is ignored; the program gets the usual one */
     int fd = open("/dev/null", O_RDWR);
     if (fd >= 0)
     {

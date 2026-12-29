@@ -98,6 +98,27 @@ if command -v foot >/dev/null 2>&1; then
     echo "wayland: ok"
 fi
 
+# X11 programs through Xwayland (when xterm is there): the X window is an AetherOS window
+if command -v xterm >/dev/null 2>&1 && command -v Xwayland >/dev/null 2>&1; then
+    rm -f "$T/x-out" "$AETHER_RUN/wayland"
+    "$B/System/aether-wayland" >/dev/null 2>&1 &
+    WLPID=$!
+    i=0; while ! grep -q '^DISPLAY=' "$AETHER_RUN/wayland" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i+1)); done
+    XD=$(sed -n 's/^DISPLAY=//p' "$AETHER_RUN/wayland")
+    DISPLAY=$XD xterm -geometry 40x6+100+100 -e sh -c "read x; printf '%s' \"\$x\" > $T/x-out" >/dev/null 2>&1 &
+    XTPID=$!
+    sleep 3
+    "$B/tests/wl_click" 150 150
+    "$B/tests/wl_keys" "aether
+"
+    sleep 1
+    kill $XTPID $WLPID 2>/dev/null || true; wait $XTPID 2>/dev/null || true; wait $WLPID 2>/dev/null || true
+    if [ "$(cat "$T/x-out" 2>/dev/null)" != "aether" ]; then
+        echo "x11: xterm dostał \"$(cat "$T/x-out" 2>/dev/null)\" (DISPLAY=$XD)"; exit 1
+    fi
+    echo "x11: ok"
+fi
+
 "$B/tests/console_test" "$B/System/Console" "$T/shots/console" "$T/sys"
 echo "console: ok"
 if [ -n "$KEEP_SHOTS" ]; then cp "$T"/shots/*.ppm "$KEEP_SHOTS"/; fi

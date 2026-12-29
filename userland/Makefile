@@ -47,9 +47,9 @@ $(WLGEN)/%-protocol.c: $(WLXML)
 	wayland-scanner private-code $(filter %/$*.xml,$(WLXML)) $@
 WLGENSRC := $(WLGEN)/xdg-shell-protocol.c $(WLGEN)/xdg-decoration-unstable-v1-protocol.c
 WLGENHDR := $(WLGENSRC:.c=.h)
-$(BUILD)/System/aether-wayland: $(WLSRC) $(WLGENSRC) $(WLGENHDR) $(BUILD)/libaether.a
+$(BUILD)/System/aether-wayland: $(WLSRC) wayland/comp.h $(WLGENSRC) $(WLGENHDR) $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -I$(WLGEN) $(WLSRC) $(WLGENSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs wayland-server xkbcommon) $(GFXLIBS) $(LDFLAGS)
+	$(CC) $(CFLAGS) -I$(WLGEN) $(WLSRC) $(WLGENSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs wayland-server xkbcommon xcb xcb-composite) $(GFXLIBS) $(LDFLAGS)
 
 all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
 
@@ -99,7 +99,7 @@ $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
-	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test %/prefs_test %/apps_test %/widget_test %/wl_keys,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test %/prefs_test %/apps_test %/widget_test %/wl_keys %/wl_click,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
 	@sh tests/run-shell-tests.sh
 	@BUILD=$(BUILD) sh tests/run-display-tests.sh
 

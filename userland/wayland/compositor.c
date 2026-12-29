@@ -30,13 +30,14 @@
 #include <wayland-server.h>
 #include <xkbcommon/xkbcommon.h>
 
+#include "comp.h"
 #include "xdg-shell-protocol.h"
 #include "xdg-decoration-unstable-v1-protocol.h"
 
 #define TITLE_MAX 128
 
-static struct wl_display *display;
-static struct wl_event_loop *loop;
+struct wl_display *display;
+struct wl_event_loop *loop;
 static int screen_w, screen_h;
 
 enum { ROLE_NONE, ROLE_TOPLEVEL, ROLE_POPUP, ROLE_CURSOR, ROLE_SUB };
@@ -50,6 +51,7 @@ struct surface
     struct wl_list frames;              /* wl_callback resources */
     int    role;
     struct xdgsurf *xdg;
+    struct xwin *xw;                    /* an X window (Xwayland) */
     struct wl_list link;
 };
 
@@ -119,13 +121,19 @@ static struct surface *surface_of_window(struct AWindow *w)
 {
     struct surface *s;
     wl_list_for_each(s, &surfaces, link)
+    {
         if (s->xdg && ((s->xdg->top && s->xdg->top->win == w) || (s->xdg->pop && s->xdg->pop->win == w)))
             return s;
+        if (s->xw && xwm_window(s->xw) == w)
+            return s;
+    }
     return NULL;
 }
 
 static struct AWindow *window_of(struct surface *s)
 {
+    if (s && s->xw)
+        return xwm_window(s->xw);
     if (!s || !s->xdg)
         return NULL;
     return s->xdg->top ? s->xdg->top->win : s->xdg->pop ? s->xdg->pop->win : NULL;
@@ -139,8 +147,9 @@ static void copy_buffer(struct surface *s, struct wl_shm_buffer *b)
     int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
     int stride = wl_shm_buffer_get_stride(b) / 4;
     uint32_t fmt = wl_shm_buffer_get_format(b);
-    int gx = x->has_geom ? x->gx : 0, gy = x->has_geom ? x->gy : 0;
-    int gw = x->has_geom ? x->gw : bw, gh = x->has_geom ? x->gh : bh;
+    int geom = x && x->has_geom;
+    int gx = geom ? x->gx : 0, gy = geom ? x->gy : 0;
+    int gw = geom ? x->gw : bw, gh = geom ? x->gh : bh;
     if (gx + gw > bw) gw = bw - gx;
     if (gy + gh > bh) gh = bh - gy;
     if (gw <= 0 || gh <= 0)
@@ -160,7 +169,7 @@ static void copy_buffer(struct surface *s, struct wl_shm_buffer *b)
     {
         const uint32_t *sr = src + (size_t)(gy + y) * stride + gx;
         uint32_t *dr = dst + (size_t)y * w->rp.stride;
-        if (fmt == WL_SHM_FORMAT_XRGB8888)
+        if (fmt == WL_SHM_FORMAT_XRGB8888 || s->xw)
             for (int k = 0; k < gw; k++)
                 dr[k] = sr[k] & 0xFFFFFF;
         else
@@ -287,12 +296,21 @@ static void handle_message(struct AIntuiMessage *m)
     if (!s)
         return;
     struct xdgsurf *x = s->xdg;
-    int gx = x->has_geom ? x->gx : 0, gy = x->has_geom ? x->gy : 0;
+    int gx = x && x->has_geom ? x->gx : 0, gy = x && x->has_geom ? x->gy : 0;
+    if (s->xw)
+    {
+        /* the window itself (close, size, place, focus) is the X window manager's */
+        xwm_message(s->xw, m);
+        if (m->Class == IDCMP_ACTIVEWINDOW)
+            keyboard_focus(s);
+        if (m->Class != IDCMP_MOUSEMOVE && m->Class != IDCMP_MOUSEBUTTONS && m->Class != IDCMP_RAWKEY)
+            return;
+    }
     struct wl_resource *r;
     switch (m->Class)
     {
     case IDCMP_CLOSEWINDOW:
-        if (x->top)
+        if (x && x->top)
             xdg_toplevel_send_close(x->top->res);
         break;
     case IDCMP_NEWSIZE:
@@ -583,7 +601,17 @@ static void surface_commit(struct wl_client *c, struct wl_resource *r)
     {
         s->attached = 0;
         struct wl_shm_buffer *b = s->pending ? wl_shm_buffer_get(s->pending) : NULL;
-        if (b && x && (x->top || x->pop))
+        if (b && s->xw)
+        {
+            int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
+            if (xwm_window_for(s->xw, bw, bh))
+            {
+                if (s->dmg_x1 <= s->dmg_x0)
+                    surface_damage(c, r, 0, 0, bw, bh);
+                copy_buffer(s, b);
+            }
+        }
+        else if (b && x && (x->top || x->pop))
         {
             int bw = wl_shm_buffer_get_width(b), bh = wl_shm_buffer_get_height(b);
             if (!window_of(s))
@@ -636,6 +664,8 @@ static void surface_gone(struct wl_resource *r)
         wl_resource_destroy(cb);
     if (s->xdg)
         s->xdg->s = NULL;
+    if (s->xw)
+        xwm_surface_gone(s->xw);
     wl_list_remove(&s->link);
     free(s);
 }
@@ -647,6 +677,8 @@ static void compositor_create_surface(struct wl_client *c, struct wl_resource *r
     wl_resource_set_implementation(s->res, &surface_impl, s, surface_gone);
     wl_list_init(&s->frames);
     wl_list_insert(&surfaces, &s->link);
+    if (xwm_is_xwayland(c))
+        xwm_surface_created(c, s->res);
 }
 
 static void region_add(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y, int32_t w, int32_t h) {}
@@ -1066,6 +1098,52 @@ static void bind_ddm(struct wl_client *c, void *data, uint32_t version, uint32_t
     wl_resource_set_implementation(r, &ddm_impl, NULL, NULL);
 }
 
+/* ------------------------------------------------------------------ for the X window manager */
+
+struct surface *comp_surface_from_resource(struct wl_resource *r)
+{
+    return r && wl_resource_instance_of(r, &wl_surface_interface, &surface_impl) ? wl_resource_get_user_data(r) : NULL;
+}
+
+void comp_surface_set_xwin(struct surface *s, struct xwin *xw)
+{
+    s->xw = xw;
+    s->role = xw ? ROLE_SUB + 1 : ROLE_NONE;
+}
+
+struct xwin *comp_surface_xwin(struct surface *s)
+{
+    return s ? s->xw : NULL;
+}
+
+void comp_keyboard_focus(struct surface *s)
+{
+    keyboard_focus(s);
+}
+
+/* $AETHER_RUN/wayland: where programs find us (RunLinux, Shells): WAYLAND_DISPLAY, DISPLAY */
+static const char *wl_socket_name;
+
+static void write_info(void)
+{
+    char info[AETHER_PATH_MAX], tmp[AETHER_PATH_MAX + 8];
+    snprintf(info, sizeof(info), "%s/wayland", aeth_rundir());
+    snprintf(tmp, sizeof(tmp), "%s.new", info);
+    FILE *f = fopen(tmp, "w");
+    if (!f)
+        return;
+    fprintf(f, "XDG_RUNTIME_DIR=%s\nWAYLAND_DISPLAY=%s\n", getenv("XDG_RUNTIME_DIR"), wl_socket_name ? wl_socket_name : "");
+    if (getenv("DISPLAY"))
+        fprintf(f, "DISPLAY=%s\n", getenv("DISPLAY"));
+    fclose(f);
+    rename(tmp, info);
+}
+
+void xwm_display_ready(const char *d)
+{
+    write_info();
+}
+
 /* ------------------------------------------------------------------ main */
 
 /* the keyboard focus also brings the clipboard of AetherOS to the program */
@@ -1120,21 +1198,19 @@ int main(int argc, char **argv)
     wl_global_create(display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration);
     wl_global_create(display, &wl_data_device_manager_interface, 3, NULL, bind_ddm);
     wl_event_loop_add_fd(loop, aeth_intuition_fd(), WL_EVENT_READABLE, intuition_ready, NULL);
+    /* X11 programs: Xwayland without a root window, if it is there */
+    if (!getenv("AETHER_NO_X"))
+        xwm_start();
 
-    /* the name, for RunLinux and the shells: $AETHER_RUN/wayland */
-    char info[AETHER_PATH_MAX];
-    snprintf(info, sizeof(info), "%s/wayland", aeth_rundir());
-    FILE *f = fopen(info, "w");
-    if (f)
-    {
-        fprintf(f, "XDG_RUNTIME_DIR=%s\nWAYLAND_DISPLAY=%s\n", rt, sock);
-        fclose(f);
-    }
+    wl_socket_name = sock;
+    write_info();
     fprintf(stderr, "aether-wayland: %s/%s\n", rt, sock);
 
     /* a program given on the command line: started inside (tests, Xwayland) */
     if (argc > 1 && fork() == 0)
     {
+        signal(SIGCHLD, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
         setenv("WAYLAND_DISPLAY", sock, 1);
         execvp(argv[1], argv + 1);
         _exit(127);

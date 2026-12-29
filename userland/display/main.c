@@ -378,6 +378,12 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
     send_msg(w->client, &m, -1);
 }
 
+/* CHANGEWINDOW: where the inside is now on the screen */
+static void changed_window(struct win *w)
+{
+    event(w, IDCMP_CHANGEWINDOW, 0, 0, w->x + b_left(w), w->y + b_top(w), NULL);
+}
+
 /* MENUPICK, with the picked item's flags now (check marks) in d */
 static void menu_event(struct win *w, uint32_t code, uint32_t q)
 {
@@ -674,6 +680,7 @@ static void client_msg(int ci)
             if (!(w->flags & WFLG_POPUP))
                 clamp_pos(w);
             damage_win(w);
+            changed_window(w);
         }
         break;
     case DM_WIN_AT:
@@ -765,6 +772,7 @@ static void client_msg(int ci)
                 if (nw->flags & WFLG_ACTIVATE)
                     set_active(nw);
                 damage_win(nw);
+                changed_window(nw);
                 break;
             }
             free(nw);
@@ -1018,6 +1026,9 @@ static void button(int b, int down)
     int on_bar = ly >= 0 && ly < b_top(w);
     switch (was)
     {
+    case DRAG:
+        changed_window(w);
+        break;
     case CLOSE_PRESS:
         damage_win(w);
         if (on_bar && lx >= 0 && lx < gw)
@@ -1038,11 +1049,13 @@ static void button(int b, int down)
             resize_win(w, w->ziw, w->zih);
             w->zx = ox; w->zy = oy; w->ziw = oiw; w->zih = oih;
             damage_win(w);
+            changed_window(w);
         }
         break;
     case SIZE:
         damage(w->x, w->y, size_w + 1, size_h + 1);
         resize_win(w, size_w - b_left(w) - b_right(w), size_h - b_top(w) - b_bottom(w));
+        changed_window(w);
         break;
     case INSIDE_PRESS:
         event(w, IDCMP_MOUSEBUTTONS, SELECTUP, 0, px - w->x - b_left(w), py - w->y - b_top(w), NULL);

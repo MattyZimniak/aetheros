@@ -36,6 +36,7 @@
 #define IDCMP_ACTIVEWINDOW   0x00040000
 #define IDCMP_INACTIVEWINDOW 0x00080000
 #define IDCMP_VANILLAKEY     0x00200000
+#define IDCMP_CHANGEWINDOW   0x02000000   /* moved or sized: MouseX/Y = the inside's place on the screen */
 
 /* Qualifiers */
 #define IEQUALIFIER_LSHIFT    0x0001
