@@ -122,7 +122,12 @@ cp "$U"/C/* "$S/C/"
 # ekran (N2): aether-display, Console; ich biblioteki w LIBS: (SYS:Libs, LD_LIBRARY_PATH z aether-init)
 cp "$U"/System/* "$S/System/"
 cp "$U"/Prefs/* "$S/Prefs/"
-for p in "$U"/System/* "$U"/Prefs/*; do copy_libs "$p" "$S/Libs"; done
+cp "$U"/Tools/* "$S/Tools/" 2>/dev/null || true
+cp "$U"/Utilities/* "$S/Utilities/" 2>/dev/null || true
+for p in "$U"/System/* "$U"/Prefs/* "$U"/Tools/* "$U"/Utilities/*; do [ -f "$p" ] && copy_libs "$p" "$S/Libs"; done
+# file types (DataTypes): the built-in list as an editable file
+mkdir -p "$S/Devs/DataTypes"
+"$U/C/WhatIs" DUMP > "$S/Devs/DataTypes/filetypes"
 cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$S/Fonts/"
 cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
 mkdir -p "$S/Devs/Keymaps"

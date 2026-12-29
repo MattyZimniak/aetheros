@@ -22,7 +22,9 @@ TESTS   := $(patsubst tests/%.c,$(BUILD)/tests/%,$(wildcard tests/*.c))
 CMDS    := $(patsubst c/%.c,$(BUILD)/C/%,$(wildcard c/*.c))
 SYSPROGS := $(patsubst system/%.c,$(BUILD)/System/%,$(wildcard system/*.c))
 PREFSPROGS := $(patsubst prefs/%.c,$(BUILD)/Prefs/%,$(wildcard prefs/*.c))
-PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS) $(PREFSPROGS)
+TOOLPROGS := $(patsubst tools/%.c,$(BUILD)/Tools/%,$(wildcard tools/*.c))
+UTILPROGS := $(patsubst utilities/%.c,$(BUILD)/Utilities/%,$(wildcard utilities/*.c))
+PROGS   := $(BUILD)/init/aether-init $(CMDS) $(BUILD)/System/aether-display $(SYSPROGS) $(PREFSPROGS) $(TOOLPROGS) $(UTILPROGS)
 
 DISPSRC := $(wildcard display/*.c)
 DISPPKG := libdrm libinput libudev xkbcommon
@@ -60,6 +62,15 @@ $(BUILD)/System/%: system/%.c $(BUILD)/libaether.a
 $(BUILD)/Prefs/%: prefs/%.c prefs/prefsui.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
+
+# SYS:Tools and SYS:Utilities programs
+$(BUILD)/Tools/%: tools/%.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
+
+$(BUILD)/Utilities/%: utilities/%.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Ithird_party/stb $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) -lm $(LDFLAGS)
 
 # C: commands, linked statically with libaether for now
 $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a

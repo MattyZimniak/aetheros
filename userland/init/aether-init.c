@@ -831,7 +831,7 @@ static int wpa_cmd(const char *ifname, const char *cmd, char *reply, size_t len)
     sd = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     if (sd < 0)
         return -1;
-    snprintf(local.sun_path, sizeof(local.sun_path), "/run/aetheros/wpa_ctrl_%d", (int)getpid());
+    snprintf(local.sun_path, sizeof(local.sun_path), RUNDIR "/wpa_ctrl_%d", (int)getpid());
     unlink(local.sun_path);
     snprintf(dest.sun_path, sizeof(dest.sun_path), "/run/wpa_supplicant/%s", ifname);
     if (!bind(sd, (struct sockaddr *)&local, sizeof(local)) &&

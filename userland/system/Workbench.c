@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Started by C:LoadWB from the Startup-Sequence. Drawers follow changes on disk by themselves
- * (inotify). Icons: a drawer for directories, a tool for programs, a project for other files,
- * disks for volumes; NAME.info (a PNG, as OS 4 icons) is planned for later.
+ * (inotify). Icons and default tools come from the file types (DEVS:DataTypes/filetypes, as
+ * DataTypes and DefIcons): text, image, music, archive ...; NAME.info (a PNG) is planned for later.
  */
 #define _GNU_SOURCE
 #include <aether/dos.h>
+#include <aether/filetype.h>
 #include <aether/gadtools.h>
 #include <aether/intuition.h>
 
@@ -46,6 +47,7 @@ struct icon
     off_t  size;
     time_t mtime;
     mode_t mode;
+    struct aeth_filetype ft;   /* what the file is: its icon and default tool */
 };
 
 struct wbwin
@@ -74,7 +76,7 @@ enum
 {
     M_EXEC = 1, M_REDRAW, M_UPDATEALL, M_ABOUT, M_QUIT,
     M_NEWDRAWER, M_PARENT, M_CLOSE, M_UPDATE, M_SELALL, M_CLEANUP, M_SHOW_ICONS, M_SHOW_ALL, M_VIEW_ICON, M_VIEW_NAME,
-    M_OPEN, M_COPY, M_RENAME, M_INFO, M_DELETE,
+    M_OPEN, M_EDIT, M_COPY, M_RENAME, M_INFO, M_DELETE,
     M_SHELL, M_PREFS,
 };
 #define UD(x) ((void *)(intptr_t)(x))
@@ -102,6 +104,7 @@ static const struct ANewMenu wbmenu[] = {
     { NM_SUB, "Nazwy", NULL, CHECKIT, 1, UD(M_VIEW_NAME) },
     { NM_TITLE, "Ikony", NULL, 0, 0, NULL },
     { NM_ITEM, "Otwórz", "O", 0, 0, UD(M_OPEN) },
+    { NM_ITEM, "Edytuj w Ed", NULL, 0, 0, UD(M_EDIT) },
     { NM_ITEM, "Kopiuj", "C", 0, 0, UD(M_COPY) },
     { NM_ITEM, "Zmień nazwę…", "R", 0, 0, UD(M_RENAME) },
     { NM_ITEM, "Informacje…", "I", 0, 0, UD(M_INFO) },
@@ -121,6 +124,105 @@ static void box(struct ARastPort *rp, int x0, int y0, int x1, int y1, uint32_t f
     aeth_rect_fill(rp, x0, y0, x1, y1);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, x0, y0); aeth_draw(rp, x1, y0); aeth_draw(rp, x1, y1); aeth_draw(rp, x0, y1); aeth_draw(rp, x0, y0);
+}
+
+static void draw_image(struct ARastPort *rp, int kind, int x, int y);
+
+static void line(struct ARastPort *rp, int x0, int y0, int x1, int y1, uint32_t c)
+{
+    rp->apen = c;
+    aeth_move(rp, x0, y0);
+    aeth_draw(rp, x1, y1);
+}
+
+/* a project icon by its file type's group */
+static void draw_project(struct ARastPort *rp, int group, int x, int y)
+{
+    switch (group)
+    {
+    case FTG_IMAGE:
+        /* a framed picture: sky, sun, hills */
+        box(rp, x + 6, y + 6, x + 41, y + 31, 0x88AADD);
+        rp->apen = 0xFFDD55;
+        aeth_rect_fill(rp, x + 30, y + 10, x + 35, y + 14);
+        rp->apen = 0x449944;
+        for (int k = 0; k < 14; k++)
+        {
+            aeth_move(rp, x + 7 + k, y + 30 - k);
+            aeth_draw(rp, x + 7 + k, y + 30);
+            aeth_move(rp, x + 34 - k, y + 30 - k / 2);
+            aeth_draw(rp, x + 34 - k, y + 30);
+        }
+        break;
+    case FTG_SOUND:
+    case FTG_MUSIC:
+    {
+        /* a sheet with a note */
+        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_SHINE);
+        uint32_t c = group == FTG_MUSIC ? PEN_FILL : PEN_SHADOW;
+        rp->apen = c;
+        aeth_rect_fill(rp, x + 16, y + 22, x + 21, y + 27);
+        aeth_rect_fill(rp, x + 26, y + 19, x + 31, y + 24);
+        aeth_rect_fill(rp, x + 20, y + 9, x + 21, y + 24);
+        aeth_rect_fill(rp, x + 30, y + 6, x + 31, y + 21);
+        aeth_rect_fill(rp, x + 20, y + 7, x + 31, y + 9);
+        break;
+    }
+    case FTG_VIDEO:
+        /* a film strip */
+        box(rp, x + 6, y + 8, x + 41, y + 29, 0x222222);
+        for (int k = 0; k < 6; k++)
+        {
+            rp->apen = PEN_SHINE;
+            aeth_rect_fill(rp, x + 8 + k * 6, y + 10, x + 10 + k * 6, y + 11);
+            aeth_rect_fill(rp, x + 8 + k * 6, y + 26, x + 10 + k * 6, y + 27);
+        }
+        box(rp, x + 10, y + 14, x + 37, y + 23, 0x88AADD);
+        break;
+    case FTG_ARCHIVE:
+        /* a box with a strap */
+        box(rp, x + 6, y + 12, x + 41, y + 32, 0xC89A5A);
+        box(rp, x + 4, y + 7, x + 43, y + 13, 0xB08040);
+        box(rp, x + 21, y + 7, x + 26, y + 32, 0x664422);
+        break;
+    case FTG_DISK:
+        /* a floppy disk */
+        box(rp, x + 8, y + 4, x + 39, y + 33, 0x333333);
+        box(rp, x + 14, y + 4, x + 32, y + 14, 0xCCCCCC);
+        rp->apen = 0x333333;
+        aeth_rect_fill(rp, x + 26, y + 6, x + 29, y + 12);
+        box(rp, x + 12, y + 19, x + 35, y + 33, PEN_SHINE);
+        break;
+    case FTG_FONT:
+        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_SHINE);
+        line(rp, x + 14, y + 28, x + 20, y + 10, PEN_SHADOW);
+        line(rp, x + 20, y + 10, x + 26, y + 28, PEN_SHADOW);
+        line(rp, x + 16, y + 22, x + 24, y + 22, PEN_SHADOW);
+        rp->apen = PEN_FILL;
+        aeth_rect_fill(rp, x + 28, y + 20, x + 33, y + 28);
+        break;
+    case FTG_SCRIPT:
+        /* a sheet with a prompt */
+        box(rp, x + 10, y + 3, x + 37, y + 33, 0xFFFFDD);
+        line(rp, x + 14, y + 10, x + 18, y + 13, PEN_SHADOW);
+        line(rp, x + 18, y + 13, x + 14, y + 16, PEN_SHADOW);
+        for (int k = 0; k < 3; k++)
+            line(rp, x + 14, y + 21 + k * 4, x + 33 - k * 5, y + 21 + k * 4, 0x888888);
+        break;
+    case FTG_DOCUMENT:
+        draw_image(rp, I_PROJECT, x, y);
+        rp->apen = 0xCC3333;
+        aeth_rect_fill(rp, x + 13, y + 4, x + 29, y + 9);
+        break;
+    case FTG_OTHER:
+        /* binary: a blank sheet */
+        box(rp, x + 12, y + 3, x + 36, y + 33, PEN_SHINE);
+        line(rp, x + 16, y + 9, x + 32, y + 9, 0xAAAAAA);
+        break;
+    default:
+        draw_image(rp, I_PROJECT, x, y);
+        break;
+    }
 }
 
 static void draw_image(struct ARastPort *rp, int kind, int x, int y)
@@ -332,7 +434,13 @@ static void scan(struct wbwin *ww)
             struct stat st;
             if (stat(p, &st) < 0)
                 continue;
-            int kind = S_ISDIR(st.st_mode) ? I_DRAWER : (st.st_mode & 0111) ? I_TOOL : I_PROJECT;
+            struct aeth_filetype ft;
+            aeth_filetype(p, &ft);
+            /* programs that run here: Linux programs with the execute bit; Amiga hunks are projects
+             * (for the 68k emulator later) */
+            int kind = S_ISDIR(st.st_mode) ? I_DRAWER :
+                       ((st.st_mode & 0111) && (ft.group == FTG_PROGRAM || ft.group == FTG_SCRIPT) && strcmp(ft.name, "hunk")) ? I_TOOL :
+                       I_PROJECT;
             if (!ww->show_all)
             {
                 /* only icons: those with NAME.info, and drawers */
@@ -342,6 +450,7 @@ static void scan(struct wbwin *ww)
                     continue;
             }
             add_icon(ww, e->d_name, p, kind);
+            ww->icons[ww->n - 1].ft = ft;
         }
         if (d)
             closedir(d);
@@ -425,7 +534,10 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
         return;
     }
     int ix = ic->x + (CELL_W - ICON_W) / 2;
-    draw_image(rp, ic->kind, ix, y);
+    if (ic->kind == I_PROJECT)
+        draw_project(rp, ic->ft.group, ix, y);
+    else
+        draw_image(rp, ic->kind, ix, y);
     if (ic->selected)
         complement(rp, ix, y, ix + ICON_W - 1, y + ICON_H - 1);
     char label[300];
@@ -641,14 +753,28 @@ static void open_icon(struct wbwin *ww, struct icon *ic)
     }
     default:
     {
-        char msg[600];
-        snprintf(msg, sizeof(msg), "Plik „%s” nie ma narzędzia domyślnego.\nOtworzyć go jako tekst?", ic->name);
-        if (ag_easy_request("Workbench", msg, "Pokaż tekst|Anuluj") == 1)
+        /* the default tool of the file's type, with the file as its argument */
+        char tool[AETHER_PATH_MAX];
+        if (ic->ft.tool[0] && sys_path(ic->ft.tool, tool, sizeof(tool)) == 0)
         {
-            char cmd[AETHER_PATH_MAX + 64];
-            snprintf(cmd, sizeof(cmd), "Type \"%s\"", apath);
-            new_shell(ww->host, cmd);
+            char *argv[] = { tool, apath, NULL };
+            spawn(ww->host, argv);
+            break;
         }
+        char msg[700];
+        if (ic->ft.group == FTG_TEXT || ic->ft.group == FTG_SCRIPT)
+        {
+            char mv[AETHER_PATH_MAX];
+            if (sys_path("SYS:Utilities/MultiView", mv, sizeof(mv)) == 0)
+            {
+                char *argv[] = { mv, apath, NULL };
+                spawn(ww->host, argv);
+                break;
+            }
+        }
+        snprintf(msg, sizeof(msg), "„%s” to: %s.\nTen typ pliku nie ma narzędzia domyślnego\n(DEVS:DataTypes/filetypes, tool=).",
+                 ic->name, ic->ft.desc[0] ? ic->ft.desc : "plik");
+        ag_easy_request("Workbench", msg, "OK");
         break;
     }
     }
@@ -710,9 +836,9 @@ static void info(struct wbwin *ww, struct icon *ic)
                  ic->name, total, freeb, total ? (total - freeb) * 100 / total : 0);
     }
     else
-        snprintf(msg, sizeof(msg), "Nazwa:    %s\nRodzaj:   %s\nRozmiar:  %lld bajtów\nZmieniony: %s %s\nOchrona:  %s",
-                 ic->name, ic->kind == I_DRAWER ? "szuflada" : ic->kind == I_TOOL ? "program" : "plik",
-                 (long long)ic->size, date, tm, prot);
+        snprintf(msg, sizeof(msg), "Nazwa:    %s\nTyp:      %s\nRozmiar:  %lld bajtów\nZmieniony: %s %s\nOchrona:  %s%s%s",
+                 ic->name, ic->kind == I_DRAWER ? "Szuflada" : ic->ft.desc[0] ? ic->ft.desc : "Plik",
+                 (long long)ic->size, date, tm, prot, ic->ft.tool[0] ? "\nNarzędzie: " : "", ic->ft.tool);
     ag_easy_request("Informacje", msg, "OK");
     (void)ww;
 }
@@ -839,6 +965,18 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
         case M_OPEN:
             if ((ic = first_selected(&sw_)))
                 open_icon(sw_, ic);
+            break;
+        case M_EDIT:
+            if ((ic = first_selected(&sw_)) && ic->kind != I_DRAWER && !sw_->backdrop)
+            {
+                char ed[AETHER_PATH_MAX], ap[AETHER_PATH_MAX + 300];
+                amiga_child(sw_, ic->name, ap, sizeof(ap));
+                if (sys_path("SYS:Tools/Ed", ed, sizeof(ed)) == 0)
+                {
+                    char *argv[] = { ed, ap, NULL };
+                    spawn(sw_->host, argv);
+                }
+            }
             break;
         case M_COPY:
             if ((ic = first_selected(&sw_)) && !sw_->backdrop)
