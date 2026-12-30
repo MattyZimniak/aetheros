@@ -32,6 +32,12 @@ int aeth_icon_from_diskobject(const struct aeth_diskobject *dob, int box_w, int 
 int aeth_icon_from_appimage(const char *path, int box_w, int box_h, struct aeth_iconimg *out);
 void aeth_icon_free(struct aeth_iconimg *ic);
 
+/* a PNG as it is: ARGB, straight alpha (malloc'd), NULL when it cannot be read */
+uint32_t *aeth_png_decode(const unsigned char *data, size_t len, int *w, int *h);
+/* the selected image made from a normal one of the same size (darker, with a glow round the
+ * shape; the glow needs a few pixels of room inside the image) */
+uint32_t *aeth_icon_make_selected(const uint32_t *img, int w, int h);
+
 /* Write a DualPNG .info: the two images (selected may be NULL: only the normal one). 0 or -errno. */
 int aeth_icon_write_info(const char *infopath, const uint32_t *normal, const uint32_t *selected, int w, int h);
 

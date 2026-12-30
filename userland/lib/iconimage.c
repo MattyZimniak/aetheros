@@ -486,3 +486,26 @@ void aeth_icon_draw(struct ARastPort *rp, const struct aeth_iconimg *ic, int sel
         }
     }
 }
+
+uint32_t *aeth_png_decode(const unsigned char *data, size_t len, int *w, int *h)
+{
+    int n;
+    unsigned char *rgba = stbi_load_from_memory(data, (int)len, w, h, &n, 4);
+    if (!rgba)
+        return NULL;
+    size_t count = (size_t)*w * (size_t)*h;
+    uint32_t *o = malloc(count * 4);
+    if (o)
+        for (size_t i = 0; i < count; i++)
+        {
+            const unsigned char *p = rgba + i * 4;
+            o[i] = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+        }
+    stbi_image_free(rgba);
+    return o;
+}
+
+uint32_t *aeth_icon_make_selected(const uint32_t *img, int w, int h)
+{
+    return make_selected(img, w, h);
+}

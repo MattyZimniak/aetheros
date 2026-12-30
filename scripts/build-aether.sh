@@ -163,6 +163,8 @@ cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
 mkdir -p "$S/Locale/zoneinfo"
 (cd /usr/share/zoneinfo && find . -path ./posix -prune -o -path ./right -prune -o \( -type f -o -type l \) -print | \
     cpio -pdmL --quiet "$S/Locale/zoneinfo" 2>/dev/null) || true
+# DefIcons: the default icons (userland/icons, made by C:MakeIcon)
+cp "$TOP"/userland/build/icons/def_*.info "$S/Prefs/Env-Archive/Sys/"
 printf '; AetherOS: strefa czasowa i czas z internetu (Prefs/Time)\nzone=Europe/Warsaw\nntp=1\n' > "$S/Prefs/Env-Archive/Sys/time.prefs"
 mkdir -p "$S/Devs/Keymaps"
 cp -a /usr/share/X11/xkb "$S/Devs/Keymaps/xkb"

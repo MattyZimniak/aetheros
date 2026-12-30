@@ -30,6 +30,17 @@ DISPSRC := $(wildcard display/*.c)
 DISPPKG := libdrm libinput libudev xkbcommon
 .DEFAULT_GOAL := all
 
+# the default icons (DefIcons: ENV:Sys/def_*.info), from icons/png/ by C:MakeIcon
+ICONPNG := $(wildcard icons/png/*.png)
+DEFICONS := drawer:DRAWER disk:DISK ram:DISK tool:TOOL project:PROJECT text:PROJECT picture:PROJECT \
+            trashcan:GARBAGE music:PROJECT archive:PROJECT
+$(BUILD)/icons/.done: $(ICONPNG) $(BUILD)/C/MakeIcon
+	@mkdir -p $(BUILD)/icons
+	@for e in $(DEFICONS); do n=$${e%%:*}; t=$${e#*:}; sel=; \
+	    [ -f icons/png/$$n-open.png ] && sel=$(CURDIR)/icons/png/$$n-open.png; \
+	    $(BUILD)/C/MakeIcon $(CURDIR)/icons/png/$$n.png $$sel TO $(CURDIR)/$(BUILD)/icons/def_$$n.info TYPE $$t || exit 1; done
+	@touch $@
+
 $(BUILD)/System/aether-display: $(DISPSRC) display/display.h lib/display_proto.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(shell pkg-config --cflags $(DISPPKG)) $(DISPSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs $(DISPPKG)) $(GFXLIBS) $(LDFLAGS)
@@ -51,7 +62,7 @@ $(BUILD)/System/aether-wayland: $(WLSRC) wayland/comp.h $(WLGENSRC) $(WLGENHDR) 
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -I$(WLGEN) $(WLSRC) $(WLGENSRC) -o $@ $(BUILD)/libaether.a $(shell pkg-config --libs wayland-server xkbcommon xcb xcb-composite) $(GFXLIBS) $(LDFLAGS)
 
-all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS)
+all: $(BUILD)/libaether.a $(BUILD)/libaether.so $(PROGS) $(BUILD)/icons/.done
 
 # process 1: static libaether, glibc from the initramfs
 $(BUILD)/init/aether-init: init/aether-init.c $(BUILD)/libaether.a
@@ -94,12 +105,17 @@ $(BUILD)/C/%: c/%.c c/cmd.h $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS)
 
+# icons: PNG pictures and the compressors of the icon and AppImage readers
+$(BUILD)/C/MakeIcon: c/MakeIcon.c $(BUILD)/libaether.a
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(LDFLAGS) -lz -lzstd -llzma -lm
+
 $(BUILD)/tests/%: tests/%.c $(BUILD)/libaether.a
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $< -o $@ $(BUILD)/libaether.a $(GFXLIBS) $(LDFLAGS)
 
 test: $(TESTS) $(PROGS) $(BUILD)/tests/mkvol
-	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test %/prefs_test %/apps_test %/widget_test %/wl_keys %/wl_click %/dm_shot,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
+	@for t in $(filter-out %/mkvol %/display_demo %/console_test %/menu_test %/gadget_test %/wb_test %/prefs_test %/apps_test %/widget_test %/wl_keys %/wl_click %/dm_shot %/dm_mouse,$(TESTS)); do echo "== $$t"; ./$$t || exit 1; done
 	@sh tests/run-shell-tests.sh
 	@BUILD=$(BUILD) sh tests/run-display-tests.sh
 

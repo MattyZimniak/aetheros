@@ -1,171 +1,208 @@
 # AetherOS
 
-System w duchu AmigaOS 3.x na nowoczesnym PC: komputer startuje prosto do Workbencha — bez X11,
-bez pulpitu Linuksa, bez AROS. Pod spodem pracuje jądro Linuksa zapakowane jako **Kickstart**
-(`Kickstart.efi`), które obsługuje sprzęt; wszystko, co widzi użytkownik, jest nowe i pisane od zera:
-Shell, polecenia C:, woluminy i przypisania, okna, menu, widżety, Workbench, Prefs i programy.
+AetherOS is an AmigaOS 3.2.3 workalike for modern PCs. The machine boots straight into the
+Workbench — no X11, no Linux desktop. Underneath, a Linux kernel packed as **Kickstart**
+(`Kickstart.efi`) drives the hardware; everything the user sees is new code written from scratch in
+C: the Shell and the `C:` commands, volumes and assigns, windows, menus and gadgets, the Workbench,
+Prefs and the applications.
 
-![Workbench](docs/n3-workbench.png)
+**Function and use follow AmigaOS 3.2.3 one to one. The look is AetherOS's own** — "Darkroom":
+the Amiga's window frames, gadgets and icons in the colours of a photographic darkroom (warm black
+and graphite, cream text, a safelight red for what is selected or active).
 
-Wzorem zachowania, ergonomii i wyglądu jest AmigaOS 3.2.3 (odtwarzany według dokumentacji, bez
-kopiowania kodu). Pod spodem — standardy dzisiejszego Linuksa: DRM/KMS, libinput, xkbcommon,
-FreeType + HarfBuzz, udev, UTF-8 wszędzie.
+![Workbench](docs/workbench.png)
 
-Szczegóły decyzji: [`docs/architektura.md`](docs/architektura.md).
+The behaviour of AmigaOS 3.2.3 is rebuilt from its documentation, without copying its code,
+headers or artwork. Underneath sit today's Linux standards: DRM/KMS, libinput, xkbcommon,
+FreeType + HarfBuzz, udev, Wayland, UTF-8 everywhere.
 
-## Jak to wygląda po starcie
+The user interface is in Polish for now (the screenshots show it); localisation comes with
+`locale.library`-style catalogs.
 
-1. UEFI uruchamia `EFI/AetherOS/Kickstart.efi` (jądro + initramfs w jednym pliku, UKI).
-2. Proces 1 (`aether-init`) montuje woluminy, startuje udev, sieć, klawisze laptopa i ekran
-   (`aether-display`).
-3. W oknie AetherOS Shell wykonuje się `S:Startup-Sequence`, która kończy się `LoadWB` i `EndCLI`.
-4. Zostaje Workbench: ikony **System**, **Work** i **Ram Disk** na tle ekranu.
+## What is there
 
-## Stan
+### Workbench
 
-| Etap | Co | Stan |
+![Workbench menus](docs/menu.png)
+
+- Volumes on the backdrop (**System**, **Work**, **Ram Disk**), drawer windows by icons or by name,
+  refreshed by themselves (inotify). The screen title shows the release, free memory, the CPU, the
+  number of running programs and the date and time; a volume's window shows how full it is.
+- **Icons are real Amiga `.info` files**, read and written as `icon.library` does: the DiskObject
+  (type, default tool, tool types, position, drawer window, stack), classic planar images and
+  **GlowIcons** (up to 256 colours, two images: normal and selected). A selected icon shows its
+  second image — darker, with a glow round it (drawers open). Files and volumes without an icon get
+  a default one from `ENV:Sys/def_*.info`, as with DefIcons; `C:MakeIcon` makes icons from PNGs.
+- **Snapshot / Unsnapshot** (Amiga+S / Amiga+U), **Snapshot Window / All**: positions, window place
+  and size, Show and View are kept in the `.info` files. Clean Up arranges icons without saving.
+- Drag and drop: move within a volume, copy between volumes, drop onto a drawer, a disk or a
+  program (which opens the file).
+- Menus under the right mouse button with sub-menus, check marks and **Amiga+key** shortcuts (the
+  Amiga key is either Windows key — laptops often have only the left one).
+- **File types** (as DataTypes / DefIcons): recognised by content, then by name, from an editable
+  list `DEVS:DataTypes/filetypes` — pictures (IFF ILBM too), music modules, LhA/LZX/ZIP, ADF/DMS,
+  documents, scripts, Amiga and Linux programs, AppImages. `C:WhatIs` tells what a file is.
+
+### Shell and `C:`
+
+![Shell](docs/shell.png)
+
+- `C:Shell` — the AmigaDOS interpreter: scripts (`.KEY`, `If`/`Else`/`EndIf`, `Skip`/`Lab`,
+  `FailAt`, `Quit`), local and global variables, `` `command` ``, aliases, redirection, `Run`,
+  `Execute`, `Path`, `Prompt`; `S:Startup-Sequence` and `S:Shell-Startup`.
+- Commands with AmigaDOS argument templates (`ReadArgs`): Assign, Avail, Copy, Date, Delete, Dir,
+  Eval, Info, List, MakeDir, Rename, Status, Type, Version, Wait, WhatIs, MakeIcon, RunLinux…
+- AmigaDOS paths everywhere: volumes, multi-directory assigns, `/` for the parent, `:` for the
+  volume's root, names that ignore case, patterns (`#?`, `(a|b)`, `~`, `[a-z]`).
+- The Shell window (`Console`): a terminal with a pty, VT100, UTF-8, selection with the mouse and
+  the clipboard (Amiga+C / Amiga+V, middle button).
+
+### Screen, windows, gadgets
+
+- `aether-display` — AetherOS's own display server on DRM/KMS (double buffering with page flips,
+  hardware pointer). Programs draw into sealed memfd buffers; the server draws the frames and the
+  window gadgets (close, zoom, depth, size), with Intuition's behaviour: a click activates without
+  bringing to front, dragging, sizing.
+- Fonts: FreeType + HarfBuzz. The default system and screen font is **Topaz Unicode** (the
+  Amiga's Topaz redrawn with Unicode coverage); DejaVu and Terminus are included.
+- Input: libinput (tap, drag, two-finger scrolling, TrackPoint, hotplug) and xkbcommon (any XKB
+  layout; Polish programmer's by default).
+- **Widgets** (`include/aether/widget.h`): what BOOPSI and ReAction give in 3.2, as a typed widget
+  system in plain C — classes with a table of functions and inheritance, signals and links between
+  values, groups that lay out the window for any font. Window, layout, button, checkbox, chooser,
+  string (and password), integer, slider, list browser, radio button, label. The rest of the
+  ReAction classes are on the way.
+- Requesters, the clipboard (in the display server), `gadtools`-style gadgets.
+
+### Prefs and applications
+
+![Prefs/Time](docs/prefs.png)
+
+Each with **Save** (ENVARC: — for good), **Use** (ENV: — until shutdown) and **Cancel**:
+
+- **Input** — keyboard layout, key repeat; touchpad and mouse. Takes effect at once.
+- **Font** — the system and screen fonts, with a preview.
+- **Time** — time zone, date and time, time from the internet (NTP) at every start.
+- **Network** — Wi-Fi: networks nearby with their signal, state and IP address, WPA2/WPA3 or open,
+  remembered networks. The password is typed by the user only; its file is readable by root only,
+  and "Use" keeps the network in RAM only.
+
+- **Ed** (`SYS:Tools/Ed`) — text editor: UTF-8, mouse and Shift selection, clipboard, undo, find and
+  replace, go to line, auto-indent.
+- **MultiView** (`SYS:Utilities/MultiView`) — text and pictures: PNG, JPEG, GIF, BMP, PSD, TGA and
+  IFF ILBM (EHB too).
+
+### Linux programs as Amiga windows
+
+![Linux programs](docs/linux.png)
+
+- `aether-wayland` — a Wayland compositor whose windows are Amiga windows (xdg-shell, server-side
+  decorations, keyboard and clipboard shared with the Amiga side).
+- **Xwayland without a root window**: every X11 window is an Amiga window (an own X window manager
+  over xcb).
+- The **Linux base**: Ubuntu 24.04 with GTK, Qt, Mesa, multimedia and fonts in one read-only
+  squashfs file in `SYS:Linux`, mounted at boot (`scripts/build-linuxbase.sh` builds it).
+- `C:RunLinux` runs a program in the base, isolated by bubblewrap: the volumes at `/aether`, the
+  home in `Work:Home/Linux`. **AppImages** start with a double click, without FUSE, and show their
+  own icon (read straight from the squashfs inside the AppImage).
+- GTK 3, GTK 4 and libadwaita draw no title bars of their own: the frame is the Amiga's
+  (KDE's server decoration protocol and GTK-NoCSD).
+
+### Hardware
+
+- Ctrl + both Amiga keys (and Ctrl+Alt+Del) — reset; the power button — shutdown.
+- Brightness, volume, sleep when the lid is closed, battery state.
+- Sound: ALSA. Network: the Linux TCP/IP stack, DHCP, Wi-Fi through wpa_supplicant.
+- Tested on a ThinkPad X280 and in QEMU.
+
+## Booting
+
+1. UEFI starts `EFI/AetherOS/Kickstart.efi` (kernel and initramfs in one file, a UKI).
+2. Process 1 (`aether-init`) moves itself onto a tmpfs, mounts the volumes and the Linux base,
+   starts udev, the network, the laptop keys, the display server and the Wayland compositor.
+3. The Shell runs `S:Startup-Sequence`, which ends with `LoadWB` and `EndCLI`.
+4. The Workbench remains.
+
+## Volumes
+
+| GPT partition | Volume | File system |
 | --- | --- | --- |
-| N0 | `libaether`: woluminy, Assign, ścieżki Amigi (`Work:Projekty/plik`), porty i sygnały exec; `aether-init` | gotowe |
-| N1 | Shell (skrypty, `If`/`Skip`, zmienne, przekierowania, `FailAt`) i polecenia C: | gotowe |
-| N2 | ekran: `aether-display` na DRM, okna z gadżetami 3.x, okno Shella (Console) | gotowe |
-| N3 | Workbench, menu, gadżety (gadtools), requestery, Prefs: Input, Font, Network | gotowe, test na X280 w toku |
-| N4 | codzienne używanie: schowek, typy plików, Ed, MultiView, przeciąganie ikon, widżety z automatycznym układem, Prefs/Time; AROS usunięty | gotowe |
-| N5 | programy Linuksa w osobnym ekranie Wayland | |
-| N6 | 3D, emulator 68k | |
-| N7 | instalator, ISO | |
-
-### Ekran i okna (N2)
-
-- `aether-display` — własny serwer ekranu: DRM/KMS z dwoma buforami i page flipem (bez rwania
-  obrazu), sprzętowy kursor, fbdev jako zapas. Okna rysuje program w buforze memfd (zabezpieczonym
-  pieczęciami), ramki i gadżety okna (zamknij, głębokość, zoom, rozmiar) rysuje serwer — zachowanie jak
-  w Intuition: kliknięcie aktywuje bez wyciągania na wierzch, przeciąganie, zmiana rozmiaru obrysem.
-- Czcionki: FreeType + HarfBuzz (TrueType/OpenType, wygładzanie, pełny Unicode). Systemowa
-  DejaVu Sans Mono 14, ekranowa DejaVu Sans 13; Terminus (PSF) jako awaryjna.
-- Wejście: libinput (tap, przeciąganie, przewijanie dwoma palcami, akceleracja, TrackPoint, hotplug)
-  i xkbcommon (dowolny układ XKB; domyślnie polski programisty — `AltGr+Z` = ż).
-- Console: okno `CON:` z terminalem (pty, VT100, UTF-8) — Shell w oknie.
-
-### Workbench, menu, gadżety (N3)
-
-![Menu](docs/n3-menu.png)
-
-- **Menu** pod prawym przyciskiem myszy, w pasku ekranu: podmenu, znaczniki ✓, pozycje wyłączone,
-  skróty **Amiga+klawisz** (klawisz Amigi = prawy *lub lewy* klawisz Windows — laptopy często mają
-  tylko lewy).
-- **Workbench**: dwuklik otwiera dysk/szufladę i uruchamia programy; widok ikon albo listy nazw;
-  okna odświeżają się same (inotify); menu Workbench / Okno / Ikony / Narzędzia (Wykonaj polecenie,
-  Nowa szuflada, Zmień nazwę, Informacje, Kopiuj, Usuń z potwierdzeniem, Nowy Shell…). Pasek ekranu
-  pokazuje wolną pamięć.
-- **Gadżety** (`gadtools`): przycisk, checkbox, cycle, pole tekstowe (UTF-8, hasło pod kropkami),
-  liczba, suwak, lista z przewijaniem, MX; requestery (pytanie z przyciskami, pytanie o tekst).
-
-### Codzienne używanie (N4)
-
-- **Schowek** (w serwerze ekranu): Shell — zaznaczanie myszą, Amiga+C / Amiga+V, wklejanie środkowym
-  przyciskiem; pola tekstowe i Ed — to samo (hasła się nie kopiują).
-- **Typy plików** (jak DataTypes/DefIcons): rozpoznawanie po zawartości, potem po nazwie;
-  edytowalna lista `DEVS:DataTypes/filetypes` (obrazy, w tym IFF ILBM, moduły muzyczne MOD/MED/XM,
-  archiwa LhA/LZX/ZIP, obrazy dyskietek ADF/DMS, dokumenty, skrypty, programy Linuksa i Amigi…);
-  każdy typ ma ikonę i narzędzie domyślne. `C:WhatIs` mówi, czym jest plik.
-- **Ed** (`SYS:Tools/Ed`) — edytor tekstu: UTF-8, zaznaczanie myszą i Shiftem, schowek, cofanie,
-  szukanie i zamiana, idź do wiersza, auto-wcięcie, pozycja w pasku ekranu.
-- **MultiView** (`SYS:Utilities/MultiView`) — tekst oraz obrazy PNG, JPEG, GIF, BMP, PSD, TGA
-  i IFF ILBM (z EHB), dopasowane do okna.
-- **Przeciąganie ikon** w Workbenchu: w obrębie woluminu przenosi, między woluminami kopiuje;
-  upuszczenie na szufladę lub dysk, na program (otwiera nim plik), przestawianie ikon w oknie.
-- **Widżety** (`include/aether/widget.h`) — to, co BOOPSI i ReAction dają w 3.2, w zwykłym C:
-  klasy z tablicą funkcji i dziedziczeniem, sygnały i łącza wartości (suwak ↔ liczba bez kodu),
-  grupy z kolumną etykiet i ramkami, które same rozmieszczają okno dla każdej czcionki.
-- **Prefs/Time** — strefa czasowa (`SYS:Locale/zoneinfo`), data i godzina, czas z internetu (NTP)
-  przy starcie; zegar w pasku Workbencha.
-
-### Prefs (N3, N4)
-
-![Prefs/Network](docs/n3-prefs-network.png)
-
-Każdy z przyciskami **Zapisz** (ENVARC: — na stałe), **Użyj** (ENV: — do wyłączenia) i **Anuluj**:
-
-- **Input** — układ klawiatury, opóźnienie i szybkość powtarzania; touchpad i mysz: prędkość,
-  stuknięcie = kliknięcie, przeciąganie stuknięciem, naturalne przewijanie, „wyłącz przy pisaniu”
-  (domyślnie wyłączone), dla leworęcznych. Działa od razu.
-- **Font** — czcionka systemowa i ekranowa z podglądem (po ponownym uruchomieniu).
-- **Time** — strefa czasowa, data, godzina, NTP.
-- **Network** — Wi-Fi: sieci w pobliżu z siłą sygnału, stan i adres IP, sieć + hasło + ochrona
-  (WPA/WPA2, WPA3, otwarta), zapisane sieci i „Zapomnij”. Hasło wpisuje użytkownik; plik
-  `Sys/Wireless.prefs` ma prawa tylko dla roota, „Użyj” trzyma sieć wyłącznie w RAM.
-
-### Sprzęt i system (z czasów AROS, przeniesione do `aether-init`)
-
-- Ctrl + lewa Amiga + prawa Amiga (i Ctrl+Alt+Del) — reset; przycisk zasilania — wyłączenie.
-- Jasność, głośność, uśpienie po zamknięciu pokrywy, stan baterii (`ENV:AetherOS-Battery`).
-- Dźwięk: ALSA. Sieć: stos TCP/IP Linuksa, DHCP (udhcpc), Wi-Fi przez wpa_supplicant.
-- Sprawdzone na ThinkPadzie X280 (etap AROS): Wi-Fi WPA2, DHCP, dźwięk, klawisze, bateria.
-
-## Woluminy
-
-| Partycja GPT | Wolumin | System plików |
-| --- | --- | --- |
-| EFI (FAT32, etykieta `AETHEROS`) | — (`Kickstart.efi`, systemd-boot, dzienniki w `AetherOS/`) | FAT32 |
+| EFI (FAT32, label `AETHEROS`) | — (`Kickstart.efi`, systemd-boot, logs in `AetherOS/`) | FAT32 |
 | `AETHEROS_SYS` | **System** (`SYS:`) | ext4 |
 | `AETHEROS_WORK` | **Work** | ext4 |
 | — | **Ram Disk** (`RAM:`, `T:`, `ENV:`) | tmpfs |
 
-Przypisania jak na Amidze: `C: S: L: LIBS: DEVS: FONTS: LOCALE: ENVARC: ENV: T:`.
-Inne dyski komputera nie są dotykane.
+Assigns as on the Amiga: `C: S: L: LIBS: DEVS: FONTS: LOCALE: ENVARC: ENV: T:`.
+Other disks in the computer are not touched.
 
-## Budowa (Ubuntu 24.04)
+## Roadmap
+
+| Stage | What | State |
+| --- | --- | --- |
+| N0–N2 | `libaether` (dos, exec), `aether-init`, Shell and `C:`, the display server, the Shell window | done |
+| N3–N4 | Workbench, menus, gadgets, requesters, Prefs, clipboard, file types, Ed, MultiView, widgets | done |
+| N5 | Linux programs: Wayland, rootless Xwayland, the squashfs Linux base, AppImages; Amiga icons (`.info`, GlowIcons, DefIcons); the Darkroom look | done |
+| N6 | the rest of 3.2.3: scrollers in drawer windows, all ReAction classes, Trashcan, Leave Out / Put Away, lasso and extended selection, the full Workbench menus, Palette prefs | next |
+| N7 | updates: a program for newer Kickstarts and Linux bases, system updates as packages with an Installer script | |
+| N8 | installer, ISO | |
+
+## Building (Ubuntu 24.04)
 
 ```
 sudo apt install build-essential pkg-config libdrm-dev libinput-dev libudev-dev libxkbcommon-dev \
-     libfreetype-dev libharfbuzz-dev systemd-ukify systemd-boot-efi e2fsprogs dosfstools mtools \
-     zstd cpio imagemagick qemu-system-x86 ovmf
-make -C userland            # libaether, aether-init, aether-display, Shell, C:, System, Prefs
-make -C userland test       # testy jednostkowe, skrypty Shella, ekran w pamięci (zrzuty)
-TARGET=qemu sh scripts/build-aether.sh   # obraz image-aether-qemu/aether-usb.img
-TARGET=x280 sh scripts/build-aether.sh   # obraz dla ThinkPada X280
+     libfreetype-dev libharfbuzz-dev libwayland-dev wayland-protocols libxcb1-dev \
+     libxcb-composite0-dev zlib1g-dev libzstd-dev liblzma-dev python3-pil \
+     systemd-ukify systemd-boot-efi e2fsprogs dosfstools mtools zstd cpio bubblewrap \
+     debootstrap squashfs-tools qemu-system-x86 ovmf
+make -C userland                          # libaether, aether-init, the display server, Shell, C:, programs, icons
+make -C userland test                     # unit tests, Shell scripts, the screen in memory (screenshots)
+sudo sh scripts/build-linuxbase.sh        # the Linux base (optional): image-linux/base-24.04-*.sqfs
+TARGET=qemu sh scripts/build-aether.sh    # image-aether-qemu/aether-usb.img
+TARGET=x280 sh scripts/build-aether.sh    # the image for a ThinkPad X280
+sh scripts/run-qemu.sh                    # the QEMU image in a window
 ```
 
-Testy ekranu działają bez karty graficznej: `aether-display mem:960x600` rysuje do pamięci,
-a programy testowe klikają, piszą i robią zrzuty (PPM).
+The screen tests need no graphics card: `aether-display mem:960x600` draws into memory, and the
+test programs click, type and take screenshots.
 
-## Pendrive
+## USB stick
 
 ```
-sudo dd if=image-aether-x280/aether-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = pendrive, zostanie skasowany
+sudo dd if=image-aether-x280/aether-usb.img of=/dev/sdX bs=4M conv=fsync   # sdX = the stick; it is erased
 ```
 
-Secure Boot musi być wyłączony. Opcje w wierszu poleceń jądra (spacja w menu systemd-boot):
-`aetheros.debug=1` (dziennik klawiszy i urządzeń wejścia), `aetheros.text=1` (konsola tekstowa bez
-ekranu), `aetheros.sleep=freeze|off`, `aetheros.nolog=1`. Dziennik startu: `AetherOS/aetheros-boot.log`
-na partycji EFI.
+Secure Boot must be off. Kernel command line options (space in the systemd-boot menu):
+`aetheros.debug=1` (input log), `aetheros.text=1` (text console without the display server),
+`aetheros.sleep=freeze|off`, `aetheros.nolog=1`. The boot log: `AetherOS/aetheros-boot.log` on the
+EFI partition.
 
-## Układ repozytorium
+## Repository
 
-| Katalog | Zawartość |
+| Directory | Contents |
 | --- | --- |
-| `userland/include/aether`, `userland/lib` | `libaether`: dos, exec, graphics, intuition, gadtools, prefs |
-| `userland/init` | `aether-init` — proces 1 |
-| `userland/display` | `aether-display` — serwer ekranu, menu, wejście |
-| `userland/c` | Shell i polecenia C: |
+| `userland/include/aether`, `userland/lib` | `libaether`: dos, exec, graphics, fonts, intuition, gadtools, widgets, prefs, file types, icons, AppImages |
+| `userland/init` | `aether-init` — process 1 |
+| `userland/display` | `aether-display` — the display server, menus, input |
+| `userland/wayland` | `aether-wayland` — the Wayland compositor and the X window manager |
+| `userland/c` | the Shell and the `C:` commands |
 | `userland/system`, `userland/prefs` | Workbench, Console; Prefs |
 | `userland/tools`, `userland/utilities` | Ed; MultiView |
-| `userland/third_party` | stb_image (MIT / domena publiczna) |
-| `userland/tests` | testy |
-| `scripts/build-aether.sh` | obraz: Kickstart.efi, SYS, Work, EFI (pobiera też jądro, moduły i firmware z archiwum Ubuntu) |
-| `scripts/run-qemu.sh` | obraz QEMU w oknie |
+| `userland/icons` | the default icons (drawn by `make-icons.py`) |
+| `userland/fonts`, `userland/third_party` | fonts; stb_image |
+| `userland/tests` | tests |
+| `scripts/` | the system image, the Linux base, QEMU |
+| `docs/` | screenshots, architecture notes |
 
-## Licencja
+## Licence
 
-Cały kod AetherOS: **Liberty & Reciprocity License (LCL) 1.5** — `LICENSE`
-(w nagłówkach plików: `SPDX-License-Identifier: LicenseRef-LCL-1.5`).
-Wcześniejsze wersje (do commita `98280ca` włącznie) zostały wydane na GPL-3.0-or-later i na tej
-licencji pozostają dostępne w historii git. AROS i jego łaty (APL 1.1) zostały usunięte z
-repozytorium w N4; zostały w historii git.
-Składniki innych autorów zachowują swoje licencje: czcionki DejaVu (licencja Bitstream Vera/DejaVu),
-Terminus (SIL OFL 1.1), Topaz Unicode (ISC) — `userland/fonts/`; GTK-NoCSD (GPL-3.0-or-later),
-budowane osobno w bazie Linuksa przez `scripts/build-linuxbase.sh`; jądro Linux, busybox i
-programy z bazy Ubuntu — na swoich licencjach, jako osobne programy w tym samym obrazie.
-stb_image: MIT albo domena publiczna — `userland/third_party/stb/`.
-AmigaOS 3.2.3 jest wyłącznie wzorem: zachowanie odtwarzamy z dokumentacji, bez kopiowania kodu ani
-nagłówków NDK.
+AetherOS is released under the **Liberty & Reciprocity License (LCL) 1.5** — see `LICENSE`
+(in the files: `SPDX-License-Identifier: LicenseRef-LCL-1.5`). Earlier versions (up to commit
+`98280ca`) were released under GPL-3.0-or-later and remain available under it in the git history.
+
+Parts by other authors keep their own licences: the DejaVu fonts (Bitstream Vera / DejaVu
+licence), Terminus (SIL OFL 1.1), Topaz Unicode (ISC) — `userland/fonts/`; stb_image (MIT or
+public domain) — `userland/third_party/stb/`; GTK-NoCSD (GPL-3.0-or-later), built separately inside
+the Linux base by `scripts/build-linuxbase.sh`. The Linux kernel, busybox and the programs of the
+Ubuntu base are separate programs on the same image, under their own licences.
+
+AmigaOS is a trademark of its owners; AetherOS is an independent project, not affiliated with them.

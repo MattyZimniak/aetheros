@@ -146,6 +146,60 @@ static struct piccache *picture_for(const char *path, const char *info, const st
     return c;
 }
 
+static int sys_path(const char *apath, char *host, size_t len);
+
+/* DefIcons: the icon of a file or volume without one of its own, ENV:Sys/def_NAME.info */
+struct defpic { char name[32]; time_t mtime; int ok; struct aeth_iconimg img; };
+static struct defpic defpics[24];
+
+static const struct aeth_iconimg *default_picture(const char *name)
+{
+    char apath[64], host[AETHER_PATH_MAX];
+    snprintf(apath, sizeof(apath), "ENV:Sys/def_%s.info", name);
+    struct stat st;
+    int have = sys_path(apath, host, sizeof(host)) == 0 && stat(host, &st) == 0;
+    for (int i = 0; i < 24; i++)
+    {
+        struct defpic *d = &defpics[i];
+        if (d->name[0] && strcmp(d->name, name))
+            continue;
+        if (d->name[0] && have && d->mtime == st.st_mtime)
+            return d->ok ? &d->img : NULL;
+        /* new, or changed in ENV:Sys */
+        aeth_icon_free(&d->img);
+        snprintf(d->name, sizeof(d->name), "%s", name);
+        d->mtime = have ? st.st_mtime : 0;
+        d->ok = 0;
+        struct aeth_diskobject dob;
+        if (have && aeth_diskobject_read(host, &dob) == 0)
+        {
+            d->ok = aeth_icon_from_diskobject(&dob, 0, 0, &d->img) == 0;
+            aeth_diskobject_free(&dob);
+        }
+        return d->ok ? &d->img : NULL;
+    }
+    return NULL;
+}
+
+/* which default icon: by kind, projects by their file type's group */
+static const struct aeth_iconimg *default_for(const struct icon *ic)
+{
+    switch (ic->kind)
+    {
+    case I_DISK: return default_picture("disk");
+    case I_RAM: return default_picture("ram");
+    case I_DRAWER: return default_picture("drawer");
+    case I_TOOL: return default_picture("tool");
+    default: break;
+    }
+    const char *n = ic->ft.group == FTG_TEXT || ic->ft.group == FTG_DOCUMENT || ic->ft.group == FTG_SCRIPT ? "text" :
+                    ic->ft.group == FTG_IMAGE ? "picture" :
+                    ic->ft.group == FTG_SOUND || ic->ft.group == FTG_MUSIC ? "music" :
+                    ic->ft.group == FTG_ARCHIVE || ic->ft.group == FTG_DISK ? "archive" : "project";
+    const struct aeth_iconimg *p = default_picture(n);
+    return p ? p : default_picture("project");
+}
+
 /* ------------------------------------------------------------------ menus */
 
 enum
@@ -510,6 +564,18 @@ static int add_volume(char kind, const char *name, const char *host, void *user)
         return 0;
     struct wbwin *ww = user;
     add_icon(ww, name, host, !strcasecmp(name, "Ram Disk") || !strcasecmp(name, "RAM") ? I_RAM : I_DISK);
+    /* the volume's own Disk.info, else the default one */
+    struct icon *ic = &ww->icons[ww->n - 1];
+    char info[AETHER_PATH_MAX + 16];
+    snprintf(info, sizeof(info), "%s/Disk.info", host);
+    struct stat st;
+    struct piccache *pc = stat(host, &st) == 0 ? picture_for(host, info, &st, 0) : NULL;
+    ic->pic = pc && pc->ok ? &pc->img : default_for(ic);
+    if (pc)
+    {
+        ic->snap_x = pc->sx;
+        ic->snap_y = pc->sy;
+    }
     return 0;
 }
 
@@ -590,6 +656,8 @@ static void scan(struct wbwin *ww)
                 ni->snap_y = pc->sy;
                 snprintf(ni->deftool, sizeof(ni->deftool), "%s", pc->tool);
             }
+            if (!ni->pic)
+                ni->pic = default_for(ni);
         }
         if (d)
             closedir(d);
@@ -740,8 +808,6 @@ static void redraw(struct wbwin *ww)
 }
 
 /* the screen title: free memory, as Workbench shows it */
-static int sys_path(const char *apath, char *host, size_t len);
-
 /* a number with its digits grouped by threes, as locale.library prints it (Polish: spaces) */
 static void grouped(unsigned long long v, char *out, size_t len)
 {
