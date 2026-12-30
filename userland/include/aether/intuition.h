@@ -23,6 +23,8 @@
 #define WFLG_BACKDROP       0x0100
 #define WFLG_REPORTMOUSE    0x0200
 #define WFLG_POPUP          0x10000   /* a menu or tooltip: x,y relative to the parent's inside, no border */
+#define WFLG_VSCROLL        0x20000   /* a scroller with arrows in the right border (as Workbench's windows) */
+#define WFLG_HSCROLL        0x40000   /* one in the bottom border */
 #define WFLG_STANDARD       (WFLG_SIZEGADGET | WFLG_DRAGBAR | WFLG_DEPTHGADGET | WFLG_CLOSEGADGET | WFLG_ACTIVATE)
 
 /* IDCMP classes */
@@ -36,6 +38,7 @@
 #define IDCMP_ACTIVEWINDOW   0x00040000
 #define IDCMP_INACTIVEWINDOW 0x00080000
 #define IDCMP_VANILLAKEY     0x00200000
+#define IDCMP_IDCMPUPDATE    0x00800000   /* a border scroller moved: Code = 0 vertical / 1 horizontal, MouseX = its new top */
 #define IDCMP_CHANGEWINDOW   0x02000000   /* moved or sized: MouseX/Y = the inside's place on the screen */
 
 /* Qualifiers */
@@ -153,6 +156,9 @@ struct AWindow *aeth_open_popup(struct AWindow *parent, int x, int y, int w, int
 void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height);   /* show what changed */
 
 /* Messages: NULL when none waits; the message stays valid until the next call */
+/* a border scroller (WFLG_VSCROLL axis 0, WFLG_HSCROLL axis 1), as PGA_Total / PGA_Visible / PGA_Top */
+void aeth_set_scroller(struct AWindow *w, int axis, int total, int visible, int top);
+
 struct AIntuiMessage *aeth_get_imsg(void);
 struct AIntuiMessage *aeth_wait_imsg(void);
 

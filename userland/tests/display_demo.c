@@ -127,5 +127,27 @@ int main(int argc, char **argv)
     usleep(100000);
     shot(prefix, "6-zamkniete");
     aeth_close_window(a);
-    return (got_click && newsize && closed) ? 0 : 3;
+
+    /* a border scroller: the down arrow moves the top by an eighth of what shows */
+    struct AWindow *c = aeth_open_window(500, 100, 200, 100, "Przewijanie", WFLG_STANDARD | WFLG_VSCROLL, IDCMP_IDCMPUPDATE);
+    int scrolled = 0;
+    if (c)
+    {
+        aeth_set_scroller(c, 0, 1000, 100, 0);
+        usleep(100000);
+        /* outer 224×124: the down arrow above the size gadget, at the right */
+        mouse(500 + 224 - 10, 100 + 124 - 20 - 10, 1);
+        mouse(500 + 224 - 10, 100 + 124 - 20 - 10, 0);
+        for (int i = 0; i < 20 && !scrolled; i++)
+        {
+            m = aeth_get_imsg();
+            if (!m) { usleep(20000); continue; }
+            if (m->Class == IDCMP_IDCMPUPDATE && m->Code == 0 && m->MouseX == 12)
+                scrolled = 1;
+        }
+        printf("scroller: %s\n", scrolled ? "ok" : "MISSING");
+        shot(prefix, "7-przewijanie");
+        aeth_close_window(c);
+    }
+    return (got_click && newsize && closed && scrolled) ? 0 : 3;
 }

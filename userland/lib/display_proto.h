@@ -29,6 +29,7 @@ enum
     DM_WIN_AT,              /* a,b = screen x,y -> DM_WIN_AT_R */
     DM_SET_SIZE,            /* win, c,d = new inner w,h -> DM_NEWSIZE (always, with the buffer) */
     DM_MOVE_WINDOW,         /* win, a,b = new outer x,y on the screen */
+    DM_SET_SCROLL,          /* win, a = axis (0 vertical, 1 horizontal), b = total, c = visible, d = top */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */

@@ -65,6 +65,7 @@ struct wbwin
     struct icon *icons;
     int    n;
     int    scroll, content_h;
+    int    scroll_x, content_w;     /* horizontal: icons placed beyond the window's width */
     int    show_all, by_name;
     int    wd;                      /* inotify */
     int    cleaned;                 /* Clean Up: snapshot positions ignored until the next Snapshot */
@@ -537,6 +538,11 @@ static void layout(struct wbwin *ww)
             bottom = ic->y + cell_h(ww);
     }
     ww->content_h = bottom + 6;
+    int right = 0;
+    for (int i = 0; i < ww->n; i++)
+        if (ww->icons[i].x + ww->cw > right)
+            right = ww->icons[i].x + ww->cw;
+    ww->content_w = right + 8;
 }
 
 static int add_icon(struct wbwin *ww, const char *name, const char *host, int kind)
@@ -779,6 +785,9 @@ static void redraw(struct wbwin *ww)
     int maxs = ww->content_h - ww->w->Height;
     if (ww->scroll > maxs) ww->scroll = maxs > 0 ? maxs : 0;
     if (ww->scroll < 0) ww->scroll = 0;
+    int maxx = ww->content_w - ww->w->Width;
+    if (ww->by_name || ww->scroll_x > maxx) ww->scroll_x = maxx > 0 && !ww->by_name ? maxx : 0;
+    if (ww->scroll_x < 0) ww->scroll_x = 0;
     /* the desk warm black, drawers graphite */
     if (ww->backdrop)
     {
@@ -792,17 +801,20 @@ static void redraw(struct wbwin *ww)
     }
     for (int i = 0; i < ww->n; i++)
     {
-        int y = ww->icons[i].y - ww->scroll;
-        if (y + cell_h(ww) >= 0 && y < ww->w->Height)
-            draw_icon(ww, &ww->icons[i]);
+        struct icon *ic = &ww->icons[i];
+        int y = ic->y - ww->scroll, x = ic->x - ww->scroll_x;
+        if (y + cell_h(ww) >= 0 && y < ww->w->Height && x + ww->cw >= 0 && x < ww->w->Width)
+        {
+            ic->x = x;                      /* drawn where the scrolled window shows it */
+            draw_icon(ww, ic);
+            ic->x = x + ww->scroll_x;
+        }
     }
-    if (!ww->backdrop && ww->content_h > ww->w->Height)
+    /* the border scrollers: how much there is and which part shows */
+    if (!ww->backdrop)
     {
-        /* a thin position bar at the right: there is more below or above */
-        int h = ww->w->Height, kh = h * h / ww->content_h;
-        int ky = (h - kh) * ww->scroll / (ww->content_h - h);
-        rp->apen = 0x888888;
-        aeth_rect_fill(rp, ww->w->Width - 4, ky, ww->w->Width - 2, ky + kh - 1);
+        aeth_set_scroller(ww->w, 0, ww->content_h, ww->w->Height, ww->scroll);
+        aeth_set_scroller(ww->w, 1, ww->by_name ? ww->w->Width : ww->content_w, ww->w->Width, ww->scroll_x);
     }
     aeth_refresh_window(ww->w, 0, 0, 0, 0);
 }
@@ -1029,9 +1041,9 @@ static struct wbwin *open_drawer(const char *host, const char *apath)
         ww->by_name = dob.dd_viewmodes >= 2;
         aeth_diskobject_free(&dob);
     }
-    ww->w = aeth_open_window(wx, wy, wwid, whei, apath, WFLG_STANDARD,
+    ww->w = aeth_open_window(wx, wy, wwid, whei, apath, WFLG_STANDARD | WFLG_VSCROLL | WFLG_HSCROLL,
                              IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE |
-                             IDCMP_CLOSEWINDOW);
+                             IDCMP_CLOSEWINDOW | IDCMP_IDCMPUPDATE);
     if (!ww->w)
     {
         free(ww);
@@ -1743,7 +1755,7 @@ static void drop(struct AIntuiMessage *m)
         /* the same window: the icon goes where it was dropped */
         if (to == from && !to->by_name && !from->backdrop)
         {
-            src->x = lx - drag.offx;
+            src->x = lx + to->scroll_x - drag.offx;
             src->y = ly + to->scroll - drag.offy;
             if (src->x < 0) src->x = 0;
             if (src->y < 0) src->y = 0;
@@ -1773,6 +1785,8 @@ static void drop(struct AIntuiMessage *m)
 static struct icon *icon_at(struct wbwin *ww, int x, int y)
 {
     y += ww->scroll;
+    if (!ww->by_name)
+        x += ww->scroll_x;
     for (int i = 0; i < ww->n; i++)
     {
         struct icon *ic = &ww->icons[i];
@@ -1836,7 +1850,7 @@ static int handle(struct AIntuiMessage *m)
                 snprintf(drag.name, sizeof(drag.name), "%s", ic->name);
                 drag.sx = m->ScreenX;
                 drag.sy = m->ScreenY;
-                drag.offx = m->MouseX - ic->x;
+                drag.offx = m->MouseX + (ww->by_name ? 0 : ww->scroll_x) - ic->x;
                 drag.offy = m->MouseY + ww->scroll - ic->y;
                 drag.pending = !ww->by_name;
             }
@@ -1855,6 +1869,14 @@ static int handle(struct AIntuiMessage *m)
             else
                 drag.pending = 0;
         }
+        break;
+    case IDCMP_IDCMPUPDATE:
+        /* a border scroller moved */
+        if (m->Code == 0)
+            ww->scroll = m->MouseX;
+        else
+            ww->scroll_x = m->MouseX;
+        redraw(ww);
         break;
     case IDCMP_RAWKEY:
         if (m->Code == NM_WHEEL_UP || m->Code == NM_WHEEL_DOWN)

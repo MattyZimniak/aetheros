@@ -57,6 +57,7 @@ struct win
     int       zoomed;
     struct menustrip *menu;         /* shown in the screen bar while the menu button is held */
     char      stitle[256];          /* the screen title while this window is active */
+    int       sc_total[2], sc_vis[2], sc_top[2];   /* border scrollers: [0] vertical, [1] horizontal */
 };
 
 static struct output out;
@@ -75,7 +76,8 @@ static int testing;
 static volatile sig_atomic_t resumed, quit;
 
 /* interaction in progress */
-enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS };
+enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS, KNOB_DRAG, ARROW_PRESS };
+static int sc_axis, sc_dir, sc_grab;   /* the scroller held: axis, arrow direction, grab offset in the knob */
 static int mode = NONE;
 static struct win *grab;
 static int grab_dx, grab_dy, size_w, size_h;
@@ -96,8 +98,8 @@ static size_t clip_len;
 #define SIDE_W 20
 static int b_left(struct win *w)   { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : 4; }
 static int b_top(struct win *w)    { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : font->height + 4; }
-static int b_right(struct win *w)  { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? SIDE_W : 4; }
-static int b_bottom(struct win *w) { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : 4; }
+static int b_right(struct win *w)  { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & (WFLG_SIZEGADGET | WFLG_VSCROLL)) ? SIDE_W : 4; }
+static int b_bottom(struct win *w) { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_HSCROLL) ? SIDE_W : 4; }
 static int outer_w(struct win *w)  { return w->iw + b_left(w) + b_right(w); }
 static int outer_h(struct win *w)  { return w->ih + b_top(w) + b_bottom(w); }
 static int close_w(struct win *w)  { return b_top(w) - 1; }   /* the close gadget: square */
@@ -147,6 +149,117 @@ static void gadget_box(struct ARastPort *rp, int x, int y, int w, int h, int bot
     aeth_rect_fill(rp, x + w - 1, y + 1, x + w - 1, y + h - 1);
     if (bottom)
         aeth_rect_fill(rp, x + 1, y + h - 1, x + w - 1, y + h - 1);
+}
+
+/* ---- border scrollers (3.2: the knob in a groove in the border, two arrows before the size gadget)
+ * The groove's inside, where the knob moves: [*a0, *a1) along the axis, [*c0, *c1) across. */
+static int outer_w(struct win *w);
+static int outer_h(struct win *w);
+static void sc_groove(struct win *w, int axis, int *a0, int *a1, int *c0, int *c1)
+{
+    int ox = w->x, oy = w->y, ow = outer_w(w), oh = outer_h(w);
+    int corner = (w->flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? SIDE_W : b_bottom(w);
+    if (axis == 0)
+    {
+        *a0 = oy + b_top(w) + 2;
+        *a1 = oy + oh - corner - 2 * SIDE_W - 2;
+        *c0 = ox + ow - SIDE_W + 3;
+        *c1 = ox + ow - 3;
+    }
+    else
+    {
+        *a0 = ox + 3;
+        *a1 = ox + ow - 3 * SIDE_W - 2;
+        *c0 = oy + oh - SIDE_W + 3;
+        *c1 = oy + oh - 3;
+    }
+}
+
+/* the knob: [*k0, *k1) along the axis */
+static void sc_knob(struct win *w, int axis, int *k0, int *k1)
+{
+    int a0, a1, c0, c1;
+    sc_groove(w, axis, &a0, &a1, &c0, &c1);
+    int len = a1 - a0, tot = w->sc_total[axis], vis = w->sc_vis[axis];
+    int kl = tot > vis && tot > 0 ? (int)((long)len * vis / tot) : len;
+    if (kl < 8) kl = 8;
+    if (kl > len) kl = len;
+    int range = tot - vis, pos = range > 0 ? (int)((long)(len - kl) * w->sc_top[axis] / range) : 0;
+    *k0 = a0 + pos;
+    *k1 = *k0 + kl;
+}
+
+/* the arrows' boxes: dir 0 = up / left, 1 = down / right */
+static void sc_arrow(struct win *w, int axis, int dir, int *x, int *y)
+{
+    int ox = w->x, oy = w->y, ow = outer_w(w), oh = outer_h(w);
+    int corner = (w->flags & (WFLG_SIZEGADGET | WFLG_HSCROLL)) ? SIDE_W : b_bottom(w);
+    if (axis == 0)
+    {
+        *x = ox + ow - SIDE_W;
+        *y = oy + oh - corner - (2 - dir) * SIDE_W;
+    }
+    else
+    {
+        *x = ox + ow - (3 - dir) * SIDE_W;
+        *y = oy + oh - SIDE_W;
+    }
+}
+
+static void gadget_box(struct ARastPort *rp, int x, int y, int w, int h, int bottom, int pressed);
+static void draw_symbol(struct ARastPort *rp, const struct gadimg *g, int x, int y, int w, int h, int act);
+
+static void draw_scrollers(struct ARastPort *rp, struct win *w, int act, uint32_t fill)
+{
+    for (int axis = 0; axis < 2; axis++)
+    {
+        if (!(w->flags & (axis ? WFLG_HSCROLL : WFLG_VSCROLL)))
+            continue;
+        int a0, a1, c0, c1, k0, k1;
+        sc_groove(w, axis, &a0, &a1, &c0, &c1);
+        sc_knob(w, axis, &k0, &k1);
+        rp->apen = fill;
+        if (axis == 0)
+            aeth_rect_fill(rp, c0 - 1, a0 - 2, c1, a1 + 1);
+        else
+            aeth_rect_fill(rp, a0 - 1, c0 - 1, a1 + 1, c1);
+        /* the knob: raised, in the safelight when the window is active */
+        int x = axis ? k0 : c0, y = axis ? c0 : k0, kw = axis ? k1 - k0 : c1 - c0, kh = axis ? c1 - c0 : k1 - k0;
+        rp->apen = act ? PEN_FILL : PEN_SHINE;
+        aeth_rect_fill(rp, x, y, x + kw - 1, y + kh - 1);
+        gadget_box(rp, x, y, kw, kh, 1, mode == KNOB_DRAG && grab == w && sc_axis == axis);
+        for (int dir = 0; dir < 2; dir++)
+        {
+            int ax, ay;
+            sc_arrow(w, axis, dir, &ax, &ay);
+            rp->apen = fill;
+            aeth_rect_fill(rp, ax, ay, ax + SIDE_W - 1, ay + SIDE_W - 1);
+            gadget_box(rp, ax, ay, SIDE_W, SIDE_W, 1, mode == ARROW_PRESS && grab == w && sc_axis == axis && sc_dir == dir);
+            draw_symbol(rp, axis ? (dir ? &g_right : &g_left) : (dir ? &g_down : &g_up), ax + 1, ay + 1, SIDE_W - 2, SIDE_W - 2, act);
+        }
+    }
+}
+
+/* a new top: kept in range, told to the program (IDCMP_IDCMPUPDATE), the border redrawn */
+static void damage_win(struct win *w);
+static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx, int my, const char *text);
+static void sc_set_top(struct win *w, int axis, int top)
+{
+    int max = w->sc_total[axis] - w->sc_vis[axis];
+    if (top > max) top = max;
+    if (top < 0) top = 0;
+    if (top == w->sc_top[axis])
+        return;
+    w->sc_top[axis] = top;
+    damage_win(w);
+    event(w, IDCMP_IDCMPUPDATE, (uint32_t)axis, 0, top, top, NULL);
+}
+
+static void sc_step(struct win *w, int axis, int dir)
+{
+    int step = w->sc_vis[axis] / 8;
+    if (step < 1) step = 1;
+    sc_set_top(w, axis, w->sc_top[axis] + (dir ? step : -step));
 }
 
 static void draw_window(struct win *w)
@@ -204,6 +317,7 @@ static void draw_window(struct win *w)
             gadget_box(rp, sx, sy, SIDE_W, SIDE_W, 1, mode == SIZE && grab == w);
             draw_symbol(rp, &g_size, sx + 1, sy + 1, SIDE_W - 2, SIDE_W - 2, act);
         }
+        draw_scrollers(rp, w, act, fill);
         /* the drag bar between them: raised too; an inactive one a shade darker */
         if (!act)
         {
@@ -687,6 +801,17 @@ static void client_msg(int ci)
             damage_win(w);
         }
         break;
+    case DM_SET_SCROLL:
+        if (w && m.a >= 0 && m.a < 2)
+        {
+            int ax = m.a;
+            w->sc_total[ax] = m.b > 0 ? m.b : 0;
+            w->sc_vis[ax] = m.c > 0 ? m.c : 0;
+            int max = w->sc_total[ax] - w->sc_vis[ax];
+            w->sc_top[ax] = m.d < 0 ? 0 : m.d > max ? (max > 0 ? max : 0) : m.d;
+            damage_win(w);
+        }
+        break;
     case DM_MOVE_WINDOW:
         if (w)
         {
@@ -917,6 +1042,17 @@ static void pointer_to(int x, int y)
         }
         return;
     }
+    if (mode == KNOB_DRAG && grab)
+    {
+        int a0, a1, c0, c1, k0, k1;
+        sc_groove(grab, sc_axis, &a0, &a1, &c0, &c1);
+        sc_knob(grab, sc_axis, &k0, &k1);
+        int len = a1 - a0, kl = k1 - k0, range = grab->sc_total[sc_axis] - grab->sc_vis[sc_axis];
+        int pos = (sc_axis ? px : py) - sc_grab - a0;
+        if (len > kl && range > 0)
+            sc_set_top(grab, sc_axis, (int)(((long)pos * range + (len - kl) / 2) / (len - kl)));
+        return;
+    }
     if (mode == DRAG && grab)
     {
         damage_win(grab);
@@ -1011,6 +1147,47 @@ static void button(int b, int down)
             if (w->flags & WFLG_SIZEGADGET) { right -= gw; if (lx >= right) { mode = ZOOM_PRESS; damage_win(w); return; } }
             if (w->flags & WFLG_DRAGBAR) { mode = DRAG; grab_dx = lx; grab_dy = ly; return; }
         }
+        /* border scrollers: arrows, the knob, the groove (a page) */
+        for (int axis = 0; axis < 2; axis++)
+        {
+            if (!(w->flags & (axis ? WFLG_HSCROLL : WFLG_VSCROLL)))
+                continue;
+            for (int dir = 0; dir < 2; dir++)
+            {
+                int ax, ay;
+                sc_arrow(w, axis, dir, &ax, &ay);
+                if (px >= ax && px < ax + SIDE_W && py >= ay && py < ay + SIDE_W)
+                {
+                    mode = ARROW_PRESS;
+                    sc_axis = axis;
+                    sc_dir = dir;
+                    sc_step(w, axis, dir);
+                    damage_win(w);
+                    return;
+                }
+            }
+            int a0, a1, c0, c1, k0, k1;
+            sc_groove(w, axis, &a0, &a1, &c0, &c1);
+            int along = axis ? px : py, across = axis ? py : px;
+            if (along >= a0 && along < a1 && across >= c0 - 2 && across < c1 + 2)
+            {
+                sc_knob(w, axis, &k0, &k1);
+                if (along >= k0 && along < k1)
+                {
+                    mode = KNOB_DRAG;
+                    sc_axis = axis;
+                    sc_grab = along - k0;
+                    damage_win(w);
+                }
+                else
+                {
+                    /* a page towards the pointer */
+                    sc_set_top(w, axis, w->sc_top[axis] + (along < k0 ? -w->sc_vis[axis] : w->sc_vis[axis]));
+                    mode = NONE;
+                }
+                return;
+            }
+        }
         if ((w->flags & WFLG_SIZEGADGET) && lx >= ow - SIDE_W && ly >= oh - SIDE_W)
         {
             mode = SIZE;
@@ -1075,6 +1252,10 @@ static void button(int b, int down)
         break;
     case INSIDE_PRESS:
         event(w, IDCMP_MOUSEBUTTONS, SELECTUP, 0, px - w->x - b_left(w), py - w->y - b_top(w), NULL);
+        break;
+    case KNOB_DRAG:
+    case ARROW_PRESS:
+        damage_win(w);
         break;
     }
 }
@@ -1245,7 +1426,10 @@ int main(int argc, char **argv)
         {
             pfd[n].fd = env_fd; pfd[n].events = POLLIN; kind[n] = 3; idx[n++] = 0;
         }
-        int r = poll(pfd, (nfds_t)n, 2000);
+        /* an arrow held repeats, as Intuition's */
+        int r = poll(pfd, (nfds_t)n, mode == ARROW_PRESS ? 70 : 2000);
+        if (r == 0 && mode == ARROW_PRESS && grab)
+            sc_step(grab, sc_axis, sc_dir);
         if (r < 0 && errno != EINTR)
             break;
         if (resumed)

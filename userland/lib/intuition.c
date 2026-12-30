@@ -553,3 +553,11 @@ struct AWindow *aeth_open_popup(struct AWindow *parent, int x, int y, int w, int
     windows[slot] = win;
     return win;
 }
+
+void aeth_set_scroller(struct AWindow *w, int axis, int total, int visible, int top)
+{
+    if (!w)
+        return;
+    struct dmsg m = { .type = DM_SET_SCROLL, .win = w->id, .a = axis, .b = total, .c = visible, .d = top };
+    send_dmsg(&m);
+}
