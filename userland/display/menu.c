@@ -2,7 +2,7 @@
  * AetherOS aether-display — window menus, drawn as on AmigaOS 3.x: the titles replace the screen
  * title while the menu button is held; a box per menu with check marks, Amiga-key shortcuts and
  * sub menus; disabled entries ghosted.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * The program sends its strip as text, one entry per line, fields separated by tabs:
  *   T <title> <flags>                     a menu
@@ -156,6 +156,8 @@ void menu_draw_bar(struct menustrip *s, struct ARastPort *rp, struct AFont *f, i
 {
     rp->apen = PEN_LIGHT;
     aeth_rect_fill(rp, 0, 0, screen_w - 1, bar_h - 2);
+    rp->apen = PEN_SHINE;
+    aeth_rect_fill(rp, 0, 0, screen_w - 1, 0);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, 0, bar_h - 1);
     aeth_draw(rp, screen_w - 1, bar_h - 1);

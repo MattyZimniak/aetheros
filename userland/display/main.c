@@ -1,7 +1,7 @@
 /*
  * AetherOS aether-display — the screen: Workbench screen, windows with Amiga-style borders and
  * gadgets, pointer, keyboard and mouse, and the protocol for programs (lib/display_proto.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   aether-display [OUTPUT]     OUTPUT: drm (default), fbdev, mem:WIDTHxHEIGHT (tests, no hardware)
  *
@@ -13,6 +13,7 @@
 #define _GNU_SOURCE
 #include "display.h"
 #include "menu.h"
+#include "gadgets.h"
 #include "../lib/display_proto.h"
 #include <aether/dos.h>
 #include <aether/graphics.h>
@@ -90,13 +91,17 @@ static size_t clip_len;
 
 /* ------------------------------------------------------------------ geometry */
 
+/* The 3.2 frame: a 4-pixel left border, the title bar (font + 3 and a black line), the right
+ * border 20 wide with a sizing gadget, the bottom 4 (20 with a horizontal scroller). */
+#define SIDE_W 20
 static int b_left(struct win *w)   { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : 4; }
-static int b_top(struct win *w)    { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : font->height + 6; }
-static int b_right(struct win *w)  { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 18 : 4; }
-static int b_bottom(struct win *w) { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? 10 : 4; }
+static int b_top(struct win *w)    { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : font->height + 4; }
+static int b_right(struct win *w)  { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : (w->flags & WFLG_SIZEGADGET) ? SIDE_W : 4; }
+static int b_bottom(struct win *w) { return (w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) ? 0 : 4; }
 static int outer_w(struct win *w)  { return w->iw + b_left(w) + b_right(w); }
 static int outer_h(struct win *w)  { return w->ih + b_top(w) + b_bottom(w); }
-static int gad_w(struct win *w)    { return b_top(w) + 4; }   /* title bar gadgets are a little wider than high */
+static int close_w(struct win *w)  { return b_top(w) - 1; }   /* the close gadget: square */
+static int gad_w(struct win *w)    { return b_top(w) + 3; }   /* zoom and depth: a little wider */
 
 static void damage(int x, int y, int w, int h)
 {
@@ -115,54 +120,31 @@ static void damage_win(struct win *w)
 
 /* ------------------------------------------------------------------ drawing */
 
-static void draw_close(struct ARastPort *rp, int x, int y, int w, int h)
+/* a gadget's symbol, centred in its box (the bevel lines excluded) */
+static void draw_symbol(struct ARastPort *rp, const struct gadimg *g, int x, int y, int w, int h, int act)
 {
-    /* a small raised square in the middle */
-    int s = h / 3;
-    int cx = x + w / 2 - s / 2, cy = y + h / 2 - s / 2;
-    rp->apen = PEN_SHINE;
-    aeth_rect_fill(rp, cx, cy, cx + s, cy + s);
-    aeth_bevel(rp, cx, cy, s + 1, s + 1, 0);
+    int ox = x + (w - g->w) / 2, oy = y + (h - g->h) / 2;
+    for (int j = 0; j < g->h; j++)
+        for (int i = 0; i < g->w; i++)
+        {
+            char c = g->rows[j][i];
+            if (c == '.')
+                continue;
+            rp->apen = c == '#' ? PEN_SHADOW : c == 'g' || !act ? PEN_BACKGROUND : PEN_SHINE;
+            aeth_write_pixel(rp, ox + i, oy + j);
+        }
 }
 
-static void draw_depth(struct ARastPort *rp, int x, int y, int w, int h)
+/* a gadget's box: white top and left, black right and bottom (swapped while pressed) */
+static void gadget_box(struct ARastPort *rp, int x, int y, int w, int h, int bottom, int pressed)
 {
-    /* two overlapping frames: the front one filled */
-    int s = h / 2;
-    int x0 = x + w / 2 - s + 1, y0 = y + h / 2 - s / 2 - 2;
-    rp->apen = PEN_SHADOW;
-    aeth_move(rp, x0, y0); aeth_draw(rp, x0 + s, y0); aeth_draw(rp, x0 + s, y0 + s - 2);
-    aeth_draw(rp, x0, y0 + s - 2); aeth_draw(rp, x0, y0);
-    rp->apen = PEN_SHINE;
-    aeth_rect_fill(rp, x0 + s / 2, y0 + s / 2, x0 + s / 2 + s, y0 + s / 2 + s - 2);
-    rp->apen = PEN_SHADOW;
-    aeth_move(rp, x0 + s / 2, y0 + s / 2); aeth_draw(rp, x0 + s / 2 + s, y0 + s / 2);
-    aeth_draw(rp, x0 + s / 2 + s, y0 + s / 2 + s - 2); aeth_draw(rp, x0 + s / 2, y0 + s / 2 + s - 2);
-    aeth_draw(rp, x0 + s / 2, y0 + s / 2);
-}
-
-static void draw_zoom(struct ARastPort *rp, int x, int y, int w, int h)
-{
-    int s = h / 2;
-    int x0 = x + w / 2 - s, y0 = y + h / 2 - s / 2 - 1;
-    rp->apen = PEN_SHADOW;
-    aeth_move(rp, x0, y0); aeth_draw(rp, x0 + 2 * s, y0); aeth_draw(rp, x0 + 2 * s, y0 + s);
-    aeth_draw(rp, x0, y0 + s); aeth_draw(rp, x0, y0);
-    rp->apen = PEN_SHINE;
-    aeth_rect_fill(rp, x0 + 2, y0 + 2, x0 + s, y0 + s - 2);
-}
-
-static void draw_size(struct ARastPort *rp, int x, int y, int w, int h)
-{
-    /* a corner: two bevelled triangles' worth of lines */
-    rp->apen = PEN_SHINE;
-    for (int i = 2; i < h - 2; i++)
-    {
-        aeth_move(rp, x + w - 3 - (i * (w - 6)) / (h - 4), y + i);
-        aeth_draw(rp, x + w - 4, y + i);
-    }
-    rp->apen = PEN_SHADOW;
-    aeth_move(rp, x + 3, y + h - 3); aeth_draw(rp, x + w - 3, y + h - 3); aeth_draw(rp, x + w - 3, y + 2);
+    rp->apen = pressed ? PEN_SHADOW : PEN_SHINE;
+    aeth_rect_fill(rp, x, y, x + w - 1, y);
+    aeth_rect_fill(rp, x, y, x, y + h - 1);
+    rp->apen = pressed ? PEN_SHINE : PEN_SHADOW;
+    aeth_rect_fill(rp, x + w - 1, y + 1, x + w - 1, y + h - 1);
+    if (bottom)
+        aeth_rect_fill(rp, x + 1, y + h - 1, x + w - 1, y + h - 1);
 }
 
 static void draw_window(struct win *w)
@@ -174,47 +156,59 @@ static void draw_window(struct win *w)
     if (!(w->flags & (WFLG_BORDERLESS | WFLG_POPUP)))
     {
         int act = (w == active);
-        /* frame */
-        rp->apen = act ? PEN_FILL : PEN_BACKGROUND;
+        uint32_t fill = act ? PEN_FILL : PEN_BACKGROUND;
+        /* the frame, filled; the outer edge raised */
+        rp->apen = fill;
         aeth_rect_fill(rp, ox, oy, ox + ow - 1, oy + bt - 1);
         aeth_rect_fill(rp, ox, oy + bt, ox + bl - 1, oy + oh - 1);
         aeth_rect_fill(rp, ox + ow - br, oy + bt, ox + ow - 1, oy + oh - 1);
         aeth_rect_fill(rp, ox, oy + oh - bb, ox + ow - 1, oy + oh - 1);
-        aeth_bevel(rp, ox, oy, ow, oh, 0);
-        /* the inside's edge: a recessed line */
-        aeth_bevel(rp, ox + bl - 1, oy + bt - 1, w->iw + 2, w->ih + 2, 1);
+        gadget_box(rp, ox, oy, ow, oh, 1, 0);
+        /* the inside's edge, recessed: black above and left, white right and below */
+        rp->apen = PEN_SHADOW;
+        aeth_rect_fill(rp, ox + 1, oy + bt - 1, ox + ow - 2, oy + bt - 1);
+        aeth_rect_fill(rp, ox + bl - 1, oy + bt - 1, ox + bl - 1, oy + oh - bb - 1);
+        rp->apen = PEN_SHINE;
+        aeth_rect_fill(rp, ox + ow - br, oy + bt, ox + ow - br, oy + oh - bb);
+        aeth_rect_fill(rp, ox + bl - 1, oy + oh - bb, ox + ow - br, oy + oh - bb);
 
-        /* title bar gadgets */
-        int gw = gad_w(w), tx = ox + 4;
+        /* title bar gadgets: close at the left, zoom and depth at the right */
+        int th = bt - 1, gw = gad_w(w), cw = close_w(w);
+        int left = ox, right = ox + ow;
         if (w->flags & WFLG_CLOSEGADGET)
         {
-            aeth_bevel(rp, ox, oy, gw, bt, mode == CLOSE_PRESS && grab == w);
-            draw_close(rp, ox, oy, gw, bt);
-            tx = ox + gw + 4;
+            int pr = mode == CLOSE_PRESS && grab == w;
+            gadget_box(rp, ox, oy, cw, th, 0, pr);
+            draw_symbol(rp, &g_close, ox + 1, oy + 1, cw - 2, th - 1, act);
+            left = ox + cw;
         }
-        int right = ox + ow;
         if (w->flags & WFLG_DEPTHGADGET)
         {
             right -= gw;
-            aeth_bevel(rp, right, oy, gw, bt, mode == DEPTH_PRESS && grab == w);
-            draw_depth(rp, right, oy, gw, bt);
+            gadget_box(rp, right, oy, gw, th, 0, mode == DEPTH_PRESS && grab == w);
+            draw_symbol(rp, &g_depth, right + 1, oy + 1, gw - 2, th - 1, act);
         }
         if (w->flags & WFLG_SIZEGADGET)
         {
             right -= gw;
-            aeth_bevel(rp, right, oy, gw, bt, mode == ZOOM_PRESS && grab == w);
-            draw_zoom(rp, right, oy, gw, bt);
-            /* sizing gadget */
-            aeth_bevel(rp, ox + ow - br, oy + oh - bb, br, bb, mode == SIZE && grab == w);
-            draw_size(rp, ox + ow - br, oy + oh - bb, br, bb);
+            gadget_box(rp, right, oy, gw, th, 0, mode == ZOOM_PRESS && grab == w);
+            draw_symbol(rp, &g_zoom, right + 1, oy + 1, gw - 2, th - 1, act);
+            /* the sizing gadget: the bottom-right corner of the right border */
+            int sx = ox + ow - SIDE_W, sy = oy + oh - SIDE_W;
+            rp->apen = fill;
+            aeth_rect_fill(rp, sx, sy, sx + SIDE_W - 1, sy + SIDE_W - 1);
+            gadget_box(rp, sx, sy, SIDE_W, SIDE_W, 1, mode == SIZE && grab == w);
+            draw_symbol(rp, &g_size, sx + 1, sy + 1, SIDE_W - 2, SIDE_W - 2, act);
         }
-        /* title */
+        /* the drag bar between them: raised too */
+        gadget_box(rp, left, oy, right - left, th, 0, 0);
+        /* title: black, after a gap */
         int save_cx1 = rp->cx1;
         if (right - 4 < rp->cx1)
             rp->cx1 = right - 4 > rp->cx0 ? right - 4 : rp->cx0;
         rp->apen = PEN_TEXT;                 /* black on blue and on grey, as 3.2 */
         rp->jam2 = 0;
-        aeth_move(rp, tx, oy + (bt - font->height) / 2 + font->baseline);
+        aeth_move(rp, left + font->width + 2, oy + 1 + (th - 1 - font->height) / 2 + font->baseline);
         aeth_text(rp, w->title, -1);
         rp->cx1 = save_cx1;
     }
@@ -228,6 +222,8 @@ static void draw_screen_bar(void)
     struct ARastPort *rp = &srp;
     rp->apen = PEN_LIGHT;
     aeth_rect_fill(rp, 0, 0, out.width - 1, bar_h - 2);
+    rp->apen = PEN_SHINE;                       /* the bar is raised: a white line on top */
+    aeth_rect_fill(rp, 0, 0, out.width - 1, 0);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, 0, bar_h - 1);
     aeth_draw(rp, out.width - 1, bar_h - 1);
@@ -239,10 +235,12 @@ static void draw_screen_bar(void)
     if (active && active->stitle[0])
         snprintf(last, sizeof(last), "%s", active->stitle);
     aeth_text(rp, last, -1);
-    /* screen depth gadget */
-    int gw = bar_h + 4;
-    aeth_bevel(rp, out.width - gw, 0, gw, bar_h, 0);
-    draw_depth(rp, out.width - gw, 0, gw, bar_h - 1);
+    /* the screen's depth gadget: grey, at the bar's right end */
+    int gw = bar_h + 3, gx = out.width - gw;
+    rp->apen = PEN_BACKGROUND;
+    aeth_rect_fill(rp, gx, 1, out.width - 1, bar_h - 2);
+    gadget_box(rp, gx, 0, gw, bar_h - 1, 0, 0);
+    draw_symbol(rp, &g_depth, gx + 1, 1, gw - 2, bar_h - 2, 1);
 }
 
 /* the pointer: an arrow, red with a dark outline and a light edge */
@@ -998,12 +996,12 @@ static void button(int b, int down)
         if (!(w->flags & (WFLG_BORDERLESS | WFLG_POPUP)) && ly < b_top(w))
         {
             int right = ow;
-            if ((w->flags & WFLG_CLOSEGADGET) && lx < gw) { mode = CLOSE_PRESS; damage_win(w); return; }
+            if ((w->flags & WFLG_CLOSEGADGET) && lx < close_w(w)) { mode = CLOSE_PRESS; damage_win(w); return; }
             if (w->flags & WFLG_DEPTHGADGET) { right -= gw; if (lx >= right) { mode = DEPTH_PRESS; damage_win(w); return; } }
             if (w->flags & WFLG_SIZEGADGET) { right -= gw; if (lx >= right) { mode = ZOOM_PRESS; damage_win(w); return; } }
             if (w->flags & WFLG_DRAGBAR) { mode = DRAG; grab_dx = lx; grab_dy = ly; return; }
         }
-        if ((w->flags & WFLG_SIZEGADGET) && lx >= ow - b_right(w) && ly >= oh - b_bottom(w))
+        if ((w->flags & WFLG_SIZEGADGET) && lx >= ow - SIDE_W && ly >= oh - SIDE_W)
         {
             mode = SIZE;
             grab_dx = ow - lx;
@@ -1039,7 +1037,7 @@ static void button(int b, int down)
         break;
     case CLOSE_PRESS:
         damage_win(w);
-        if (on_bar && lx >= 0 && lx < gw)
+        if (on_bar && lx >= 0 && lx < close_w(w))
             event(w, IDCMP_CLOSEWINDOW, 0, 0, 0, 0, NULL);
         break;
     case DEPTH_PRESS:

@@ -1,7 +1,7 @@
 /*
  * AetherOS — widgets: layout with a label column, a slider linked both ways with a number,
  * Tab between fields, a list with a double click, buttons; resizing lays the window out again.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   widget_test OUT_PREFIX     (aether-display mem:960x600 running, AETHER_RUN set)
  */
 #define _GNU_SOURCE
@@ -146,7 +146,8 @@ int main(int argc, char **argv)
     /* bigger window: the list and the fields take the room */
     int lw = list->w, nw = name->w;
     struct AWindow *aw = aw_window_win(win);
-    int sx = 100 + aw->Width + 4 + 18 - 4, sy = 40 + aw->Height + aw_font()->height + 6 + 10 - 4;
+    /* the 3.2 frame: left 4, right 20 (sizing gadget in its bottom corner), title font + 4, bottom 4 */
+    int sx = 100 + aw->Width + 4 + 20 - 6, sy = 40 + aw->Height + aw_font()->height + 4 + 4 - 6;
     send((struct dmsg){ .type = DM_INJECT_MOUSE, .a = sx, .b = sy, .c = 0 });
     send((struct dmsg){ .type = DM_INJECT_MOUSE, .a = sx, .b = sy, .c = 1 });
     send((struct dmsg){ .type = DM_INJECT_MOUSE, .a = sx + 200, .b = sy + 120, .c = 1 });

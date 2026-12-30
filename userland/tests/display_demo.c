@@ -1,7 +1,7 @@
 /*
  * AetherOS — a test program for aether-display in memory mode: two windows, text, clicks, a drag,
  * a resize, the close gadget; screenshots along the way.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   display_demo OUT_PREFIX      (aether-display mem:WxH must be running, AETHER_RUN set)
  */
 #define _GNU_SOURCE
@@ -80,7 +80,7 @@ int main(int argc, char **argv)
     shot(prefix, "2-aktywne-pierwsze");
 
     /* depth gadget of the first window: to the front */
-    int dx = 40 + 4 + 420 + 18 - 6, dy = 60 + 6;
+    int dx = 40 + 4 + 420 + 20 - 10, dy = 60 + 6;          /* the 3.2 frame: right border 20 */
     mouse(dx, dy, 1);
     mouse(dx, dy, 0);
     shot(prefix, "3-pierwsze-na-wierzchu");
@@ -92,7 +92,7 @@ int main(int argc, char **argv)
     shot(prefix, "4-przeciagniete");
 
     /* size the first window from its bottom-right gadget */
-    int sx = 40 + 4 + 420 + 18 - 4, sy = 60 + 22 + 160 + 10 - 4;
+    int sx = 40 + 4 + 420 + 20 - 6, sy = 60 + 20 + 160 + 4 - 6;
     mouse(sx, sy, 1);
     mouse(sx + 120, sy + 80, 1);
     mouse(sx + 120, sy + 80, 0);
@@ -109,11 +109,11 @@ int main(int argc, char **argv)
     usleep(100000);
     shot(prefix, "5-wieksze");
 
-    /* close gadget of the second window: dragged by (+100, +260), then kept on the screen (600 - 212) */
+    /* close gadget of the second window: dragged by (+100, +260), then kept on the screen (600 - 204) */
     struct AIntuiMessage *m;
     int closed = 0;
-    mouse(360 + 8, 388 + 8, 1);
-    mouse(360 + 8, 388 + 8, 0);
+    mouse(360 + 8, 396 + 8, 1);
+    mouse(360 + 8, 396 + 8, 0);
     for (int i = 0; i < 20 && !closed; i++)
     {
         m = aeth_get_imsg();
