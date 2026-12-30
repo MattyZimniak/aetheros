@@ -26,6 +26,9 @@ i=0; while [ ! -S "$AETHER_RUN/display" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i
 
 "$B/tests/display_demo" "$T/shots/demo" >/dev/null
 echo "display_demo: ok"
+"$B/tests/screen_test" "$T/shots/screen" | grep -v ": ok$" || true
+"$B/tests/screen_test" "$T/shots/screen2" >/dev/null || { echo "screen_test: BŁĄD"; exit 1; }
+echo "screens: ok"
 
 "$B/tests/menu_test" "$T/shots/menu"
 echo "menu: ok"

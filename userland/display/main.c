@@ -40,7 +40,7 @@
 #define MAXWIN     128
 #define SCREEN_TITLE "AetherOS Workbench Screen"
 
-struct client { int fd; };
+struct client { int fd; int screen; };   /* screen: where its next windows open (an id, 0 = Workbench) */
 
 struct win
 {
@@ -58,25 +58,54 @@ struct win
     struct menustrip *menu;         /* shown in the screen bar while the menu button is held */
     char      stitle[256];          /* the screen title while this window is active */
     int       sc_total[2], sc_vis[2], sc_top[2];   /* border scrollers: [0] vertical, [1] horizontal */
+    struct screen *scr;             /* the screen it is on */
 };
 
+/* Screens, as Intuition's: each its own picture (the size of the display), title bar and windows.
+ * Screens lie one over the other; one dragged down by its bar shows the ones behind above it. */
+#define MAXSCR 16
+struct screen
+{
+    int       id, client;           /* client -1: the Workbench screen (id 1) */
+    char      title[256];           /* its own title, shown when no window of its gives one */
+    char      last[256];            /* the title shown last */
+    int       sy;                   /* its top's place on the display */
+    uint32_t *pix;                  /* its picture */
+    struct ARastPort rp;
+    struct win *w[MAXWIN];          /* stacking order: [0] at the back */
+    int       n;
+    int       dx0, dy0, dx1, dy1;   /* what needs drawing again, in its own coordinates */
+};
+static struct screen *screens[MAXSCR];   /* [0] at the back */
+static int nscreens, next_screen_id = 1;
+static struct screen *cur;               /* the screen being worked on: the names below are its */
+#define wins     (cur->w)
+#define nwins    (cur->n)
+#define shadow   (cur->pix)
+#define srp      (cur->rp)
+#define dirty_x0 (cur->dx0)
+#define dirty_y0 (cur->dy0)
+#define dirty_x1 (cur->dx1)
+#define dirty_y1 (cur->dy1)
+
 static struct output out;
-static uint32_t *shadow;
-static struct ARastPort srp;        /* draws into shadow */
+static uint32_t *frame;             /* the display: the screens put together, with the pointer */
+static int fx0 = 1 << 30, fy0 = 1 << 30, fx1 = -1, fy1 = -1;   /* what of it to put together again */
 static struct AFont *font;
 static struct client clients[MAXCLIENTS];
-static struct win *wins[MAXWIN];    /* stacking order: [0] at the back */
-static int nwins, next_id = 1;
+static int next_id = 1;
 static struct win *active;
-static int px, py, pbuttons;        /* pointer */
-static int dirty_x0 = 1 << 30, dirty_y0 = 1 << 30, dirty_x1 = -1, dirty_y1 = -1;
+static int dpx, dpy, pbuttons;      /* pointer, on the display */
+#define px (dpx)
+#define py (dpy - cur->sy)          /* ... and on the screen being worked on */
 static int listen_fd = -1;
 static int bar_h;                   /* screen title bar height */
 static int testing;
 static volatile sig_atomic_t resumed, quit;
 
 /* interaction in progress */
-enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS, KNOB_DRAG, ARROW_PRESS };
+enum { NONE, DRAG, SIZE, CLOSE_PRESS, DEPTH_PRESS, ZOOM_PRESS, INSIDE_PRESS, KNOB_DRAG, ARROW_PRESS, SCREEN_DRAG };
+static struct screen *grab_scr;        /* a screen dragged by its bar */
 static int sc_axis, sc_dir, sc_grab;   /* the scroller held: axis, arrow direction, grab offset in the knob */
 static int mode = NONE;
 static struct win *grab;
@@ -117,7 +146,100 @@ static void damage(int x, int y, int w, int h)
 
 static void damage_win(struct win *w)
 {
+    struct screen *k = cur;
+    cur = w->scr;
     damage(w->x, w->y, outer_w(w), outer_h(w));
+    cur = k;
+}
+
+/* the display itself (the pointer, a screen moved): put together again there */
+static void fdamage(int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0)
+        return;
+    if (x < fx0) fx0 = x;
+    if (y < fy0) fy0 = y;
+    if (x + w > fx1) fx1 = x + w;
+    if (y + h > fy1) fy1 = y + h;
+}
+
+/* a whole screen to draw again (its title follows the active window) */
+static void damage_screen_bar(struct screen *sc)
+{
+    if (!sc)
+        return;
+    struct screen *k = cur;
+    cur = sc;
+    damage(0, 0, out.width, bar_h);
+    cur = k;
+}
+
+/* the screen under a place on the display: the frontmost whose top is above it */
+static struct screen *screen_at(int y)
+{
+    for (int i = nscreens - 1; i >= 0; i--)
+        if (y >= screens[i]->sy)
+            return screens[i];
+    return NULL;
+}
+
+static struct screen *screen_by_id(int id);
+/* the Workbench screen: the one no program owns */
+static struct screen *screens_wb(void)
+{
+    for (int i = 0; i < nscreens; i++)
+        if (screens[i]->client < 0)
+            return screens[i];
+    return screens[0];
+}
+
+static struct screen *screen_by_id(int id)
+{
+    for (int i = 0; i < nscreens; i++)
+        if (screens[i]->id == id)
+            return screens[i];
+    return NULL;
+}
+
+static struct screen *new_screen(int client, const char *title)
+{
+    if (nscreens == MAXSCR)
+        return NULL;
+    struct screen *sc = calloc(1, sizeof(*sc));
+    if (!sc || !(sc->pix = calloc((size_t)out.width * out.height, 4)))
+    {
+        free(sc);
+        return NULL;
+    }
+    sc->id = next_screen_id++;
+    sc->client = client;
+    snprintf(sc->title, sizeof(sc->title), "%s", title);
+    snprintf(sc->last, sizeof(sc->last), "%s", title);
+    aeth_init_rastport(&sc->rp, sc->pix, out.width, out.height, out.width);
+    sc->rp.font = font;
+    sc->dx0 = 0; sc->dy0 = 0; sc->dx1 = out.width; sc->dy1 = out.height;
+    screens[nscreens++] = sc;              /* opened in front, at the top */
+    fdamage(0, 0, out.width, out.height);
+    return sc;
+}
+
+/* in front (1) or at the back (0) */
+static void screen_depth(struct screen *sc, int front)
+{
+    int i;
+    for (i = 0; i < nscreens && screens[i] != sc; i++)
+        ;
+    if (i == nscreens)
+        return;
+    memmove(&screens[i], &screens[i + 1], (size_t)(nscreens - i - 1) * sizeof(screens[0]));
+    if (front)
+        screens[nscreens - 1] = sc;
+    else
+    {
+        memmove(&screens[1], &screens[0], (size_t)(nscreens - 1) * sizeof(screens[0]));
+        screens[0] = sc;
+    }
+    fdamage(0, 0, out.width, out.height);
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -353,11 +475,10 @@ static void draw_screen_bar(void)
     rp->apen = PEN_TEXT;
     rp->jam2 = 0;
     aeth_move(rp, 6, (bar_h - font->height) / 2 + font->baseline);
-    /* the active window's screen title; a window without one keeps the last one shown */
-    static char last[256] = SCREEN_TITLE;
-    if (active && active->stitle[0])
-        snprintf(last, sizeof(last), "%s", active->stitle);
-    aeth_text(rp, last, -1);
+    /* the active window's screen title when it is on this screen; else the last one shown here */
+    if (active && active->scr == cur && active->stitle[0])
+        snprintf(cur->last, sizeof(cur->last), "%s", active->stitle);
+    aeth_text(rp, cur->last, -1);
     /* the screen's depth gadget, at the bar's right end */
     int gw = bar_h + 3, gx = out.width - gw;
     rp->apen = PEN_LIGHT;
@@ -395,21 +516,21 @@ static uint32_t arrow_px(char c)
     return c == 'K' ? 0xFF000000u | PEN_SHADOW : c == 'W' ? 0xFF000000u | PEN_HIGHLIGHT : c == 'R' ? 0xFF000000u | PEN_FILL : 0;
 }
 
-static void draw_soft_pointer(void)
+/* the pointer, drawn on the display when there is no hardware one */
+static void draw_soft_pointer(int x0, int y0, int x1, int y1)
 {
     for (int y = 0; y < ARROW_H; y++)
         for (int x = 0; x < ARROW_W; x++)
         {
             uint32_t c = arrow_px(arrow[y][x]);
-            if (c)
-            {
-                srp.apen = c & 0xFFFFFF;
-                aeth_write_pixel(&srp, px + x, py + y);
-            }
+            int X = dpx + x, Y = dpy + y;
+            if (c && X >= x0 && X < x1 && Y >= y0 && Y < y1)
+                frame[(size_t)Y * out.width + X] = c & 0xFFFFFF;
         }
 }
 
-static void compose(void)
+/* one screen's picture, where it changed */
+static void compose_screen(void)
 {
     if (dirty_x1 < 0)
         return;
@@ -420,7 +541,7 @@ static void compose(void)
     if (x1 <= x0 || y1 <= y0)
         return;
     aeth_set_clip(&srp, x0, y0, x1, y1);
-    srp.apen = PEN_BACKGROUND;
+    srp.apen = PEN_DESKTOP;
     aeth_rect_fill(&srp, x0, y0, x1 - 1, y1 - 1);
     for (int i = 0; i < nwins; i++)
     {
@@ -430,37 +551,68 @@ static void compose(void)
     }
     if (y0 < bar_h)
     {
-        if (menu_win)
+        if (menu_win && menu_win->scr == cur)
             menu_draw_bar(menu_win->menu, &srp, font, bar_h, out.width, &mst);
         else
             draw_screen_bar();
     }
-    if (menu_win)
+    if (menu_win && menu_win->scr == cur)
         menu_draw_box(menu_win->menu, &srp, font, &mst, &mbx, &mby, &mbw, &mbh);
+    aeth_set_clip(&srp, 0, 0, out.width, out.height);
+    fdamage(x0, y0 + cur->sy, x1 - x0, y1 - y0);
+}
+
+/* the display: the screens one over the other (each from its top down, the ones in front
+ * covering), black where there is none; the dragged icon and the pointer over them */
+static void compose(void)
+{
+    struct screen *keep = cur;
+    for (int i = 0; i < nscreens; i++)
+    {
+        cur = screens[i];
+        compose_screen();
+    }
+    cur = keep;
+    if (fx1 < 0)
+        return;
+    int x0 = fx0 < 0 ? 0 : fx0, y0 = fy0 < 0 ? 0 : fy0;
+    int x1 = fx1 > out.width ? out.width : fx1, y1 = fy1 > out.height ? out.height : fy1;
+    fx0 = fy0 = 1 << 30;
+    fx1 = fy1 = -1;
+    if (x1 <= x0 || y1 <= y0)
+        return;
+    for (int y = y0; y < y1; y++)
+    {
+        struct screen *sc = screen_at(y);
+        uint32_t *d = frame + (size_t)y * out.width + x0;
+        if (sc)
+            memcpy(d, sc->pix + (size_t)(y - sc->sy) * out.width + x0, (size_t)(x1 - x0) * 4);
+        else
+            memset(d, 0, (size_t)(x1 - x0) * 4);
+    }
     if (drag_img)
     {
         /* the dragged icon, half transparent, as Workbench 3.x shows it */
-        int x0 = px - drag_hx, y0 = py - drag_hy;
+        int ix = dpx - drag_hx, iy = dpy - drag_hy;
         for (int y = 0; y < drag_h; y++)
         {
-            int sy = y0 + y;
-            if (sy < srp.cy0 || sy >= srp.cy1)
+            int sy = iy + y;
+            if (sy < y0 || sy >= y1)
                 continue;
             for (int x = 0; x < drag_w; x++)
             {
-                int sx = x0 + x;
+                int sx = ix + x;
                 uint32_t c = drag_img[y * drag_w + x];
-                if (sx < srp.cx0 || sx >= srp.cx1 || !(c >> 24))
+                if (sx < x0 || sx >= x1 || !(c >> 24))
                     continue;
-                uint32_t *d = &shadow[(size_t)sy * out.width + sx];
+                uint32_t *d = &frame[(size_t)sy * out.width + sx];
                 *d = (((*d & 0xFEFEFE) >> 1) + ((c & 0xFEFEFE) >> 1));
             }
         }
     }
     if (!out.hw_cursor)
-        draw_soft_pointer();
-    aeth_set_clip(&srp, 0, 0, out.width, out.height);
-    out_flush(&out, shadow, x0, y0, x1 - x0, y1 - y0);
+        draw_soft_pointer(x0, y0, x1, y1);
+    out_flush(&out, frame, x0, y0, x1 - x0, y1 - y0);
 }
 
 /* ------------------------------------------------------------------ clients */
@@ -494,7 +646,7 @@ static void event(struct win *w, uint32_t cls, uint32_t code, uint32_t q, int mx
     if (!w || !(w->idcmp & cls))
         return;
     struct dmsg m = { .type = DM_EVENT, .win = w->id, .e = cls, .f = code, .a = (int32_t)q, .b = mx, .c = my,
-                      .d = (int32_t)((uint32_t)px << 16 | ((uint32_t)py & 0xFFFF)) };
+                      .d = (int32_t)((uint32_t)dpx << 16 | ((uint32_t)dpy & 0xFFFF)) };   /* the pointer on the display */
     if (text)
         snprintf(m.text, sizeof(m.text), "%s", text);
     send_msg(w->client, &m, -1);
@@ -566,8 +718,11 @@ static void set_active(struct win *w)
         event(active, IDCMP_INACTIVEWINDOW, 0, 0, 0, 0, NULL);
         damage_win(active);
     }
+    struct win *old = active;
     active = w;
-    damage(0, 0, out.width, bar_h);       /* the screen title follows the active window */
+    /* the screen title follows the active window */
+    damage_screen_bar(old ? old->scr : NULL);
+    damage_screen_bar(w ? w->scr : cur);
     if (w)
     {
         event(w, IDCMP_ACTIVEWINDOW, 0, 0, 0, 0, NULL);
@@ -577,11 +732,16 @@ static void set_active(struct win *w)
 
 static void raise_win(struct win *w, int front)
 {
+    struct screen *keep = cur;
+    cur = w->scr;
     int i;
     for (i = 0; i < nwins && wins[i] != w; i++)
         ;
     if (i == nwins)
+    {
+        cur = keep;
         return;
+    }
     memmove(&wins[i], &wins[i + 1], (size_t)(nwins - i - 1) * sizeof(wins[0]));
     if (front)
         wins[nwins - 1] = w;
@@ -595,15 +755,21 @@ static void raise_win(struct win *w, int front)
         wins[k] = w;
     }
     damage_win(w);
+    cur = keep;
 }
 
 static void remove_win(struct win *w)
 {
+    struct screen *keep = cur;
+    cur = w->scr;
     int i;
     for (i = 0; i < nwins && wins[i] != w; i++)
         ;
     if (i == nwins)
+    {
+        cur = keep;
         return;
+    }
     damage_win(w);
     memmove(&wins[i], &wins[i + 1], (size_t)(nwins - i - 1) * sizeof(wins[0]));
     nwins--;
@@ -631,14 +797,40 @@ static void remove_win(struct win *w)
     if (w->memfd >= 0)
         close(w->memfd);
     free(w);
+    cur = screen_by_id(keep->id) ? keep : screens[0];
 }
 
 static struct win *by_id(int ci, int id)
 {
-    for (int i = 0; i < nwins; i++)
-        if (wins[i]->id == id && wins[i]->client == ci)
-            return wins[i];
+    for (int k = 0; k < nscreens; k++)
+        for (int i = 0; i < screens[k]->n; i++)
+            if (screens[k]->w[i]->id == id && screens[k]->w[i]->client == ci)
+                return screens[k]->w[i];
     return NULL;
+}
+
+/* a screen goes when it holds no windows any more */
+static void close_screen(struct screen *sc)
+{
+    if (!sc || sc->client < 0 || sc->n)
+        return;
+    int i;
+    for (i = 0; i < nscreens && screens[i] != sc; i++)
+        ;
+    if (i == nscreens)
+        return;
+    memmove(&screens[i], &screens[i + 1], (size_t)(nscreens - i - 1) * sizeof(screens[0]));
+    nscreens--;
+    if (cur == sc)
+        cur = screens[0];
+    if (grab_scr == sc)
+    {
+        grab_scr = NULL;
+        mode = NONE;
+    }
+    free(sc->pix);
+    free(sc);
+    fdamage(0, 0, out.width, out.height);
 }
 
 static void clamp_pos(struct win *w)
@@ -657,7 +849,7 @@ static void write_ppm(const char *path)
     fprintf(f, "P6\n%d %d\n255\n", out.width, out.height);
     for (int i = 0; i < out.width * out.height; i++)
     {
-        uint32_t c = shadow[i];
+        uint32_t c = frame[i];
         unsigned char rgb[3] = { (unsigned char)(c >> 16), (unsigned char)(c >> 8), (unsigned char)c };
         fwrite(rgb, 1, 3, f);
     }
@@ -687,10 +879,15 @@ static void client_msg(int ci)
     {
         if (n == 0 || (errno != EAGAIN && errno != EINTR))
         {
-            /* the program ended: its windows go */
-            for (int i = nwins - 1; i >= 0; i--)
-                if (wins[i]->client == ci)
-                    remove_win(wins[i]);
+            /* the program ended: its windows go, then its screens */
+            for (int k = nscreens - 1; k >= 0; k--)
+                for (int i = screens[k]->n - 1; i >= 0; i--)
+                    if (screens[k]->w[i]->client == ci)
+                        remove_win(screens[k]->w[i]);
+            for (int k = nscreens - 1; k >= 0; k--)
+                if (screens[k]->client == ci)
+                    close_screen(screens[k]);
+            clients[ci].screen = 0;
             close(clients[ci].fd);
             clients[ci].fd = -1;
         }
@@ -704,6 +901,8 @@ static void client_msg(int ci)
     }
     m.text[sizeof(m.text) - 1] = 0;
     struct win *w = by_id(ci, m.win);
+    if (w)
+        cur = w->scr;                       /* its screen is the one worked on */
     switch (m.type)
     {
     case DM_SET_MENU:
@@ -826,10 +1025,14 @@ static void client_msg(int ci)
         break;
     case DM_WIN_AT:
     {
+        /* a place on the display: the screen there, then its windows */
         struct dmsg r = { .type = DM_WIN_AT_R, .win = 0 };
-        for (int i = nwins - 1; i >= 0; i--)
+        struct screen *sc = screen_at(m.b);
+        if (sc)
+            m.b -= sc->sy;
+        for (int i = sc ? sc->n - 1 : -1; i >= 0; i--)
         {
-            struct win *t = wins[i];
+            struct win *t = sc->w[i];
             if (m.a >= t->x && m.b >= t->y && m.a < t->x + outer_w(t) && m.b < t->y + outer_h(t))
             {
                 r.win = t->client == ci ? t->id : -1;
@@ -863,6 +1066,12 @@ static void client_msg(int ci)
             nw->flags = m.e;
             nw->idcmp = m.f | IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE;
             snprintf(nw->title, sizeof(nw->title), "%s", m.text);
+            /* on the program's screen (a popup on its parent's), else the Workbench */
+            struct win *pw = (nw->flags & WFLG_POPUP) ? by_id(ci, m.win) : NULL;
+            nw->scr = pw ? pw->scr : clients[ci].screen ? screen_by_id(clients[ci].screen) : NULL;
+            if (!nw->scr)
+                nw->scr = screens_wb();
+            cur = nw->scr;
             int iw = m.c, ih = m.d;
             if (iw > out.width - b_left(nw) - b_right(nw)) iw = out.width - b_left(nw) - b_right(nw);
             if (ih > out.height - bar_h - b_top(nw) - b_bottom(nw)) ih = out.height - bar_h - b_top(nw) - b_bottom(nw);
@@ -925,6 +1134,26 @@ static void client_msg(int ci)
         if (w)
             remove_win(w);
         break;
+    case DM_OPEN_SCREEN:
+    {
+        struct screen *sc = new_screen(ci, m.text);
+        struct dmsg rr = { .type = DM_SCREEN_ID, .a = sc ? sc->id : -1 };
+        send_msg(ci, &rr, -1);
+        break;
+    }
+    case DM_USE_SCREEN:
+    {
+        struct screen *sc = screen_by_id(m.a);
+        clients[ci].screen = sc && (sc->client == ci || sc->client < 0) ? m.a : 0;
+        break;
+    }
+    case DM_CLOSE_SCREEN:
+    {
+        struct screen *sc = screen_by_id(m.a);
+        if (sc && sc->client == ci)
+            close_screen(sc);
+        break;
+    }
     case DM_REFRESH:
         if (w)
         {
@@ -1013,17 +1242,32 @@ static void pointer_to(int x, int y)
     if (y >= out.height) y = out.height - 1;
     if (!out.hw_cursor)
     {
-        damage(px, py, ARROW_W, ARROW_H);
-        damage(x, y, ARROW_W, ARROW_H);
+        fdamage(dpx, dpy, ARROW_W, ARROW_H);
+        fdamage(x, y, ARROW_W, ARROW_H);
     }
     if (drag_img)
     {
-        damage(px - drag_hx, py - drag_hy, drag_w, drag_h);
-        damage(x - drag_hx, y - drag_hy, drag_w, drag_h);
+        fdamage(dpx - drag_hx, dpy - drag_hy, drag_w, drag_h);
+        fdamage(x - drag_hx, y - drag_hy, drag_w, drag_h);
     }
-    px = x;
-    py = y;
+    dpx = x;
+    dpy = y;
     out_cursor_move(&out, x, y);
+    /* the screen the pointer works on: the one held, else the one under it */
+    if (mode == SCREEN_DRAG && grab_scr)
+    {
+        int ny = dpy - grab_dy;
+        if (ny < 0) ny = 0;
+        if (ny > out.height - bar_h) ny = out.height - bar_h;
+        if (ny != grab_scr->sy)
+        {
+            grab_scr->sy = ny;
+            fdamage(0, 0, out.width, out.height);
+        }
+        cur = grab_scr;
+        return;
+    }
+    cur = grab ? grab->scr : menu_win ? menu_win->scr : screen_at(dpy) ? screen_at(dpy) : screens[0];
 
     if (menu_win)
     {
@@ -1098,13 +1342,14 @@ static void button(int b, int down)
 
     if (b == 1 && down && active && active->menu && mode == NONE)
     {
-        /* the menu button: the active window's menus in the screen bar */
+        /* the menu button: the active window's menus in its screen's bar */
         menu_win = active;
+        cur = active->scr;
         mst = (struct menustate){ -1, -1, -1 };
         mbw = mbh = 0;
         menu_layout(menu_win->menu, font, bar_h, out.width, out.height);
         damage(0, 0, out.width, bar_h);
-        pointer_to(px, py);
+        pointer_to(dpx, dpy);
         return;
     }
     if (b == 1 && !down && menu_win)
@@ -1112,6 +1357,7 @@ static void button(int b, int down)
         struct win *w = menu_win;
         uint32_t code = menu_select(w->menu, &mst);
         menu_win = NULL;
+        cur = w->scr;
         damage(0, 0, out.width, bar_h);
         damage(mbx, mby, mbw, mbh);
         menu_event(w, code, 0);
@@ -1128,7 +1374,20 @@ static void button(int b, int down)
 
     if (down)
     {
-        struct win *w = win_at(px, py);
+        struct win *w = screen_at(dpy) ? win_at(px, py) : NULL;
+        if (!w && screen_at(dpy) && py < bar_h)
+        {
+            /* the screen's bar: its depth gadget, or a drag to move the screen up and down */
+            if (px >= out.width - (bar_h + 3))
+                screen_depth(cur, cur != screens[nscreens - 1]);
+            else
+            {
+                mode = SCREEN_DRAG;
+                grab_scr = cur;
+                grab_dy = dpy - cur->sy;
+            }
+            return;
+        }
         if (!w)
         {
             /* screen bar depth gadget: windows all to the back / front is not ours to do; nothing */
@@ -1209,6 +1468,12 @@ static void button(int b, int down)
     }
 
     /* release */
+    if (mode == SCREEN_DRAG)
+    {
+        mode = NONE;
+        grab_scr = NULL;
+        return;
+    }
     struct win *w = grab;
     int was = mode;
     mode = NONE;
@@ -1262,6 +1527,22 @@ static void button(int b, int down)
 
 static void key(int code, int down, uint32_t q, const char *text)
 {
+    /* left Amiga + M: the front screen to the back; left Amiga + N: the Workbench to the front */
+    if (down && text && (q & IEQUALIFIER_LCOMMAND) && (text[0] == 'm' || text[0] == 'M' || text[0] == 'n' || text[0] == 'N'))
+    {
+        if (text[0] == 'm' || text[0] == 'M')
+        {
+            if (nscreens > 1)
+                screen_depth(screens[nscreens - 1], 0);
+        }
+        else
+        {
+            struct screen *wb = screens_wb();
+            wb->sy = 0;
+            screen_depth(wb, 1);
+        }
+        return;
+    }
     if (!active)
         return;
     /* Amiga-key shortcuts of the active window's menu (right or left Amiga: PC laptops often have
@@ -1285,15 +1566,16 @@ static void draw_overlay(void)
 {
     if (mode != SIZE || !grab)
         return;
-    struct ARastPort *rp = &srp;
-    aeth_set_clip(rp, 0, 0, out.width, out.height);
-    rp->apen = PEN_SHADOW;
-    aeth_move(rp, grab->x, grab->y);
-    aeth_draw(rp, grab->x + size_w, grab->y);
-    aeth_draw(rp, grab->x + size_w, grab->y + size_h);
-    aeth_draw(rp, grab->x, grab->y + size_h);
-    aeth_draw(rp, grab->x, grab->y);
-    out_flush(&out, shadow, grab->x, grab->y, size_w + 1, size_h + 1);
+    struct ARastPort rp;
+    aeth_init_rastport(&rp, frame, out.width, out.height, out.width);
+    int x = grab->x, y = grab->y + grab->scr->sy;
+    rp.apen = PEN_FILL;
+    aeth_move(&rp, x, y);
+    aeth_draw(&rp, x + size_w, y);
+    aeth_draw(&rp, x + size_w, y + size_h);
+    aeth_draw(&rp, x, y + size_h);
+    aeth_draw(&rp, x, y);
+    out_flush(&out, frame, x, y, size_w + 1, size_h + 1);
 }
 
 /* ------------------------------------------------------------------ main */
@@ -1344,10 +1626,9 @@ int main(int argc, char **argv)
     testing = !strcmp(out.name, "mem") || getenv("AETHER_DISPLAY_TEST");
     if (strcmp(out.name, "mem"))
         vt_graphics(1);
-    shadow = calloc((size_t)out.width * out.height, 4);
-    aeth_init_rastport(&srp, shadow, out.width, out.height, out.width);
-    srp.font = font;
     bar_h = font->height + 4;
+    frame = calloc((size_t)out.width * out.height, 4);
+    cur = new_screen(-1, SCREEN_TITLE);          /* the Workbench screen */
     for (int i = 0; i < MAXCLIENTS; i++)
         clients[i].fd = -1;
 
@@ -1359,9 +1640,9 @@ int main(int argc, char **argv)
                 img[y * ARROW_W + x] = arrow_px(arrow[y][x]);
         out_cursor_image(&out, img, ARROW_W, ARROW_H, 0, 0);
     }
-    px = out.width / 2;
-    py = out.height / 2;
-    out_cursor_move(&out, px, py);
+    dpx = out.width / 2;
+    dpy = out.height / 2;
+    out_cursor_move(&out, dpx, dpy);
 
     /* the socket programs connect to */
     struct sockaddr_un a = { .sun_family = AF_UNIX };
@@ -1479,7 +1760,7 @@ int main(int argc, char **argv)
                 for (int j = 0; j < k; j++)
                 {
                     if (ev[j].type == IN_MOTION)
-                        pointer_to(px + ev[j].dx, py + ev[j].dy);
+                        pointer_to(dpx + ev[j].dx, dpy + ev[j].dy);
                     else if (ev[j].type == IN_ABS)
                         pointer_to(ev[j].dx, ev[j].dy);
                     else if (ev[j].type == IN_SCROLL)

@@ -561,3 +561,28 @@ void aeth_set_scroller(struct AWindow *w, int axis, int total, int visible, int 
     struct dmsg m = { .type = DM_SET_SCROLL, .win = w->id, .a = axis, .b = total, .c = visible, .d = top };
     send_dmsg(&m);
 }
+
+int aeth_open_screen(const char *title)
+{
+    if (aeth_intuition_open() < 0)
+        return -1;
+    struct dmsg m = { .type = DM_OPEN_SCREEN };
+    snprintf(m.text, sizeof(m.text), "%s", title ? title : "");
+    if (send_dmsg(&m) < 0 || wait_reply(DM_SCREEN_ID, &m, NULL) < 0)
+        return -1;
+    return m.a;
+}
+
+void aeth_use_screen(int id)
+{
+    if (aeth_intuition_open() < 0)
+        return;
+    struct dmsg m = { .type = DM_USE_SCREEN, .a = id };
+    send_dmsg(&m);
+}
+
+void aeth_close_screen(int id)
+{
+    struct dmsg m = { .type = DM_CLOSE_SCREEN, .a = id };
+    send_dmsg(&m);
+}

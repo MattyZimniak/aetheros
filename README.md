@@ -63,6 +63,11 @@ The user interface is in Polish for now (the screenshots show it); localisation 
   hardware pointer). Programs draw into sealed memfd buffers; the server draws the frames and the
   window gadgets (close, zoom, depth, size), with Intuition's behaviour: a click activates without
   bringing to front, dragging, sizing.
+- **Screens**, as Intuition's: programs may open screens of their own, each with its title bar;
+  a screen dragged down by its bar shows the ones behind it, its depth gadget sends it to the back
+  or brings it to the front, left Amiga+M / left Amiga+N cycle the screens and bring the Workbench
+  to the front.
+- Border scrollers in drawer windows (knob, page clicks, arrows that repeat while held).
 - Fonts: FreeType + HarfBuzz. The default system and screen font is **Topaz Unicode** (the
   Amiga's Topaz redrawn with Unicode coverage); DejaVu and Terminus are included.
 - Input: libinput (tap, drag, two-finger scrolling, TrackPoint, hotplug) and xkbcommon (any XKB
@@ -142,7 +147,7 @@ Other disks in the computer are not touched.
 | N0–N2 | `libaether` (dos, exec), `aether-init`, Shell and `C:`, the display server, the Shell window | done |
 | N3–N4 | Workbench, menus, gadgets, requesters, Prefs, clipboard, file types, Ed, MultiView, widgets | done |
 | N5 | Linux programs: Wayland, rootless Xwayland, the squashfs Linux base, AppImages; Amiga icons (`.info`, GlowIcons, DefIcons); the Darkroom look | done |
-| N6 | the rest of 3.2.3: scrollers in drawer windows, all ReAction classes, Trashcan, Leave Out / Put Away, lasso and extended selection, the full Workbench menus, Palette prefs | next |
+| N6 | the rest of 3.2.3: screens and border scrollers (done), all ReAction classes, Trashcan, Leave Out / Put Away, lasso and extended selection, the full Workbench menus, Palette prefs | next |
 | N7 | updates: a program for newer Kickstarts and Linux bases, system updates as packages with an Installer script | |
 | N8 | installer, ISO | |
 

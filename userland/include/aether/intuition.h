@@ -159,6 +159,13 @@ void aeth_refresh_window(struct AWindow *w, int x, int y, int width, int height)
 /* a border scroller (WFLG_VSCROLL axis 0, WFLG_HSCROLL axis 1), as PGA_Total / PGA_Visible / PGA_Top */
 void aeth_set_scroller(struct AWindow *w, int axis, int total, int visible, int top);
 
+/* Screens, as Intuition's: each with its own title bar, in front of or behind the others; the user
+ * drags a screen down by its bar to see the one behind, and its depth gadget (or left Amiga+M /
+ * left Amiga+N) changes their order. The Workbench screen is 0. */
+int  aeth_open_screen(const char *title);          /* the new screen's id, -1 on failure */
+void aeth_use_screen(int id);                      /* this program's next windows open on it */
+void aeth_close_screen(int id);                    /* once its windows are closed */
+
 struct AIntuiMessage *aeth_get_imsg(void);
 struct AIntuiMessage *aeth_wait_imsg(void);
 

@@ -30,6 +30,9 @@ enum
     DM_SET_SIZE,            /* win, c,d = new inner w,h -> DM_NEWSIZE (always, with the buffer) */
     DM_MOVE_WINDOW,         /* win, a,b = new outer x,y on the screen */
     DM_SET_SCROLL,          /* win, a = axis (0 vertical, 1 horizontal), b = total, c = visible, d = top */
+    DM_OPEN_SCREEN,         /* text = title -> DM_SCREEN_ID (a = id, -1 on failure) */
+    DM_CLOSE_SCREEN,        /* a = id: closed when it holds no windows */
+    DM_USE_SCREEN,          /* a = id (0 = Workbench): where this program's next windows open */
 
     /* display -> client */
     DM_WINDOW = 100,        /* win, c,d = inner w,h; with the buffer fd; a = -1 on failure */
@@ -38,6 +41,7 @@ enum
                                d = the pointer on the screen, x << 16 | y (MENUPICK: the item's flags) */
     DM_NEWSIZE,             /* win, c,d = new inner w,h; with a new buffer fd */
     DM_CLIP,                /* a = length; with a memfd holding the clipboard (none when empty) */
+    DM_SCREEN_ID,           /* a = the new screen's id */
     DM_WIN_AT_R,            /* win = the client's window there (0: none, -1: another program's), c,d = inside */
 };
 
