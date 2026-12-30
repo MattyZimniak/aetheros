@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — AppImages: the squashfs inside them read directly (no mounting, no FUSE),
  * for Workbench's icons and names. Also a small read-only squashfs reader (gzip, zstd, xz).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_APPIMAGE_H
 #define AETHER_APPIMAGE_H

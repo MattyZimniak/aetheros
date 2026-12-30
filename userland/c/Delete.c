@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Delete — delete files and drawers.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   FILE/M/A,ALL/S,QUIET/S,FORCE/S
  * A drawer goes only when empty, or with ALL (its contents first).
  */

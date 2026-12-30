@@ -3,7 +3,7 @@
  * arrange, input), inheritance by embedding, signals with connections, and layout groups that
  * place their children by themselves — what BOOPSI and ReAction (layout.gadget, window.class) give
  * on AmigaOS 3.2, in plain C without tag lists.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   AWidget *name = aw_string("", 64);
  *   AWidget *vol  = aw_slider(0, 64, 32);

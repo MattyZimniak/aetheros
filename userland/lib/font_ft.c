@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — outline fonts: FreeType renders, HarfBuzz shapes (ligatures, combining
  * marks, kerning, any script). Glyphs are cached per font as 8-bit coverage.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/graphics.h>

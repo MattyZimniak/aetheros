@@ -1,6 +1,6 @@
 #!/bin/sh
 # Display tests: aether-display in memory mode, the window demo, then Console with the Shell.
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 set -e
 B=${BUILD:-build}
 T=$(mktemp -d /tmp/aether-dt.XXXXXX)

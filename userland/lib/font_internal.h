@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — between the bitmap and the outline font code.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_FONT_INTERNAL_H
 #define AETHER_FONT_INTERNAL_H

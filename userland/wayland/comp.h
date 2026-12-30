@@ -1,6 +1,6 @@
 /*
  * AetherOS aether-wayland — what the compositor and the X window manager share.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_COMP_H
 #define AETHER_COMP_H

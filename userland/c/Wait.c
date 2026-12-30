@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Wait — wait a while, or until a time of day.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   /N,SEC=SECS/S,MIN=MINS/S,UNTIL/K       (Ctrl+C ends it with WARN)
  */
 #include "cmd.h"

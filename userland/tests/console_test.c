@@ -1,7 +1,7 @@
 /*
  * AetherOS — Console test: start SYS:System/Console with the Shell, type commands into the window,
  * check their result and the close gadget (EndCLI).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   console_test CONSOLE OUT_PREFIX SYSDIR     (aether-display mem:960x600 running, AETHER_RUN set)
  */
 #define _GNU_SOURCE

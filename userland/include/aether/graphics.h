@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — graphics: drawing into a pixel buffer with pens and bitmap fonts.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * A RastPort draws into 32-bit XRGB pixels (a window's buffer, the screen). Pens are colours;
  * the standard Workbench pens are below. Fonts are PSF2 bitmap fonts with a Unicode table

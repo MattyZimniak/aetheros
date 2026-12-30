@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — file types (see include/aether/filetype.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/filetype.h>

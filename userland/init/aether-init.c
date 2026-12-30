@@ -1,6 +1,6 @@
 /*
  * AetherOS aether-init — process 1.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * Mounts what Linux needs, finds the AetherOS partitions and makes them Amiga volumes
  * (libaether: SYS:, Work:, RAM:, the standard assigns), and runs what makes a laptop a

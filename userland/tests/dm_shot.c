@@ -1,4 +1,4 @@
-/* AetherOS — a screenshot of the display into FILE.ppm (test helper). SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS — a screenshot of the display into FILE.ppm (test helper). SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #define _DEFAULT_SOURCE
 #include <aether/intuition.h>
 #include "../lib/display_proto.h"

@@ -1,4 +1,4 @@
-/* AetherOS — file type detection. SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS — file type detection. SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #define _GNU_SOURCE
 #include <aether/filetype.h>
 #include <stdio.h>

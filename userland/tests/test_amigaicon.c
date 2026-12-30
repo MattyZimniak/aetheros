@@ -1,5 +1,5 @@
 /* AetherOS — Amiga .info icons: DiskObject and GlowIcons written and read back.
- * SPDX-License-Identifier: GPL-3.0-or-later */
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #define _GNU_SOURCE
 #include <aether/amigaicon.h>
 #include <stdio.h>

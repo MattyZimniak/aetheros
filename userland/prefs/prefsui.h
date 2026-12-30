@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:Prefs — what every Prefs program shares: the window around the program's widgets,
  * the Zapisz / Użyj / Anuluj row, the Projekt and Edycja menus, the event loop.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_PREFSUI_H
 #define AETHER_PREFSUI_H

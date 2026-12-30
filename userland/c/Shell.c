@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Shell — the AmigaDOS command interpreter.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   Shell                       interactive, from the console
  *   Shell script [args...]      runs a script (Startup-Sequence, Execute) and ends

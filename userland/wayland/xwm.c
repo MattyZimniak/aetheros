@@ -1,7 +1,7 @@
 /*
  * AetherOS aether-wayland — X11 programs: Xwayland without a root window, and the X window manager
  * that makes each X window an AetherOS window (title, close gadget, sizing, focus, place).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * Xwayland is a Wayland client of ours on a socket pair; it tells which wl_surface shows which X
  * window with a WL_SURFACE_ID client message. Override-redirect windows (menus, tooltips) become

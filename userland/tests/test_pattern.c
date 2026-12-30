@@ -1,4 +1,4 @@
-/* AetherOS libaether — tests for AmigaDOS patterns. SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS libaether — tests for AmigaDOS patterns. SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #include <aether/dos.h>
 #include <stdio.h>
 static int fails, checks;

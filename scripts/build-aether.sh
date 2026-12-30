@@ -1,6 +1,6 @@
 #!/bin/sh
 # AetherOS (nowa architektura) — obraz USB: Kickstart.efi z aether-init + partycje ext4 SYS i Work.
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 #
 #   TARGET=qemu|x280  OUT=katalog  scripts/build-aether.sh
 #
@@ -156,6 +156,7 @@ fi
 # file types (DataTypes): the built-in list as an editable file
 mkdir -p "$S/Devs/DataTypes"
 "$U/C/WhatIs" DUMP > "$S/Devs/DataTypes/filetypes"
+cp "$TOP"/LICENSE "$S/LICENSE"
 cp "$TOP"/userland/fonts/*.ttf "$TOP"/userland/fonts/*.psf "$TOP"/userland/fonts/README "$TOP"/userland/fonts/LICENSE-DejaVu.txt "$TOP"/userland/fonts/LICENSE-TopazUnicode.txt "$S/Fonts/"
 cp "$TOP/userland/fonts/Uni2-Terminus16.psf" "$S/Fonts/default.psf"
 # time zones for Prefs/Time (without the duplicates in posix/ and right/)

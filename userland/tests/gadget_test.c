@@ -1,6 +1,6 @@
 /*
  * AetherOS — gadtools test: every gadget kind in a window, driven by injected mouse and keys.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   gadget_test OUT_PREFIX     (aether-display mem:960x600 running, AETHER_RUN set)
  */
 #define _GNU_SOURCE

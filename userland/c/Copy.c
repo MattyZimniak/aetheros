@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Copy — copy files and drawers.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   FROM/M,TO/A,ALL/S,QUIET/S,BUF=BUFFER/K/N,CLONE/S,DATES/S,NOPRO/S,COM/S,NOREQ/S
  * Several sources or a pattern copy into the TO drawer; one file may be copied to a new name.
  * CLONE and DATES keep the date (and protection).

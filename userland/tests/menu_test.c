@@ -1,7 +1,7 @@
 /*
  * AetherOS — menu test: a window with a strip; the right button opens it, the pointer picks an
  * item, a sub item, check marks with mutual exclusion; an Amiga-key shortcut.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   menu_test OUT_PREFIX     (aether-display mem:960x600 running, AETHER_RUN set)
  */
 #define _GNU_SOURCE

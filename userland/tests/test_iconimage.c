@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 /* AetherOS — icon pictures: DualPNG .info written and read back, the generated selected image.
- * SPDX-License-Identifier: GPL-3.0-or-later */
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #include <aether/iconimage.h>
 #include <stdio.h>
 #include <stdlib.h>

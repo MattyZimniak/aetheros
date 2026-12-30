@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — requesters: a small window in the middle of the screen with text and
  * buttons (and a string gadget), handled modally, as intuition's EasyRequest.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/gadtools.h>

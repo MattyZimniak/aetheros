@@ -1,6 +1,6 @@
 /*
  * AetherOS SYS:System/Console — a console window (CON:) with a program in it, normally the Shell.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   Console [WINDOW=CON:x/y/w/h/Title] [WAIT] [command [args...]]      (default command: C:Shell)
  *

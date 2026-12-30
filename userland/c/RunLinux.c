@@ -3,7 +3,7 @@
  * volume) in the Linux base (SYS:Linux, mounted by aether-init), isolated by bubblewrap: the
  * base is the program's / (read only), the Amiga volumes are at /aether, the home is
  * Work:Home/Linux, the windows come up through aether-wayland (Wayland, X11).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   RunLinux PROGRAM [ARGUMENTS...]
  *   RunLinux --root PROGRAM ...          as root in the base (LinuxBase uses it to build a base)

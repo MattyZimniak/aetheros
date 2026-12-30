@@ -1,6 +1,6 @@
 /*
  * AetherOS aether-display — input through libinput and xkbcommon.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * libinput handles all pointing devices the way GNOME and KDE do: pointer acceleration, touchpad
  * tapping, tap-and-drag, two-finger scrolling, palm detection, TrackPoint, tablets. Devices come

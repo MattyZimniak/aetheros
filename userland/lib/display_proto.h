@@ -1,6 +1,6 @@
 /*
  * AetherOS — the protocol between aether-display and its clients (private to libaether and the display).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * A SOCK_SEQPACKET socket at <rundir>/display. Every packet is one struct dmsg; a window's pixel
  * buffer (a memfd, Width*Height*4 bytes) travels with DM_WINDOW / DM_NEWSIZE as SCM_RIGHTS.

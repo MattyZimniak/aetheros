@@ -2,7 +2,7 @@
  * AetherOS libaether — Amiga .info icons: DiskObject, classic planar images, GlowIcons
  * (see aether/amigaicon.h). Written from the published structure layouts (workbench.h,
  * intuition.h) and the OS 3.5 icon format description.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/amigaicon.h>

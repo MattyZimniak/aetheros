@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Date — show or set the date and time.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   DAY,DATE,TIME,TO=VER/K
  *   Date                         -> Tuesday 29-Dec-26 16:10:02
  *   Date 29-Dec-26 16:10:00      sets the clock (DD-MMM-YY and HH:MM[:SS], either one)

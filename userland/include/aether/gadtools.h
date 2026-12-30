@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — gadtools: the standard gadgets of AmigaOS 3.x, drawn and handled inside a
  * window by the program (the display only draws the window frame).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   struct AGadList *gl = ag_new(win);
  *   struct AGadget *name = ag_add(gl, STRING_KIND, 100, 10, 200, 0, "Nazwa", ID_NAME);

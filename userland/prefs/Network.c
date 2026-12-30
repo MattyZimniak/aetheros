@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:Prefs/Network — Wi-Fi: the networks around (ENV:AetherOS-WiFi, written by aether-init
  * from wpa_supplicant), the connection, the IP address; the name and password of a network.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * The networks are kept as wpa_supplicant blocks in Sys/Wireless.prefs, readable only by root
  * (0600). "Zapisz" keeps them in ENVARC: (on the disk), "Użyj" only in ENV: (in RAM: gone when the

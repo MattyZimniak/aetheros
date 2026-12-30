@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Avail — memory in use and free.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   CHIP/S,FAST/S,TOTAL/S,FLUSH/S
  * There is no Chip RAM: the chip line shows 0, all memory is "fast".
  */

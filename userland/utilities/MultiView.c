@@ -2,7 +2,7 @@
  * AetherOS SYS:Utilities/MultiView — shows a file by its type: text (scrolling, copy) or a picture
  * (PNG, JPEG, GIF, BMP, PSD, TGA through stb_image; IFF ILBM of the Amiga decoded here), scaled to
  * the window.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   MultiView [FILE]
  */

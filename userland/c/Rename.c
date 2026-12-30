@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Rename — rename or move files and drawers (within one volume).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   FROM/A/M,TO=AS/A,QUIET/S
  */
 #include "cmd.h"

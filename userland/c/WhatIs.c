@@ -1,6 +1,6 @@
 /*
  * AetherOS C:WhatIs — the type of a file, as Workbench sees it (DEVS:DataTypes/filetypes).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   WhatIs FILE/A/M [VERBOSE/S]      VERBOSE: the type's name, group and default tool too
  */

@@ -1,5 +1,5 @@
 /* AetherOS — the squashfs reader and AppImages (needs mksquashfs; skipped without it).
- * SPDX-License-Identifier: GPL-3.0-or-later */
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #define _GNU_SOURCE
 #include <aether/appimage.h>
 #include <stdio.h>

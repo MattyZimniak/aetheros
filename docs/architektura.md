@@ -9,7 +9,7 @@ Pełny plan: dokument „AetherOS — plan projektu”. Ten plik streszcza decyz
 | Jądro | Linux w `Kickstart.efi` (UKI) — jedyne jądro; daje sterowniki, SMP i ochronę pamięci |
 | AROS | do wyrzucenia; obraz z AROS zostaje wersją testową do etapu N4 |
 | Userland | od zera, w C, maksymalnie amigowy (wzór: AmigaOS 3.2.3, clean-room według dokumentacji) |
-| Licencja | GPL-3.0-or-later dla całego nowego kodu |
+| Licencja | Liberty & Reciprocity License (LCL) 1.5 dla całego kodu AetherOS (`LICENSE`); wcześniej GPL-3.0-or-later |
 | Grafika | własny serwer `aether-display` na DRM/KMS (ekrany jak na Amidze, sprzętowy kursor, evdev) |
 | Dyski | ext4 pod woluminami `SYS:` i `Work:`; `RAM:` = tmpfs; ścieżki Linuksa ukryte |
 | Programy Linuksa | później (N5), Wayland na osobnym ekranie |

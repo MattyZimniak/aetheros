@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — tests for tasks, signals and message ports.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/exec.h>

@@ -1,6 +1,6 @@
 /*
  * AetherOS aether-display — internal interfaces.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_DISPLAY_H
 #define AETHER_DISPLAY_H

@@ -1,5 +1,5 @@
 # AetherOS userland
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 #
 #   make          libaether.a, libaether.so and the programs
 #   make test     unit tests

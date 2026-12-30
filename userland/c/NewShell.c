@@ -1,6 +1,6 @@
 /*
  * AetherOS C:NewShell — a new Shell in its own window (SYS:System/Console).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   NewShell [WINDOW=CON:x/y/w/h/Title] [FROM=script]
  */

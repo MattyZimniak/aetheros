@@ -1,6 +1,6 @@
 #!/bin/sh
 # AetherOS: runs tests/scripts/* in C:Shell inside a throw-away environment; compares with *.expected
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 set -u
 cd "$(dirname "$0")/.."
 U=$PWD

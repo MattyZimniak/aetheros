@@ -2,7 +2,7 @@
  * AetherOS libaether — gadtools (see include/aether/gadtools.h): the AmigaOS 3.x gadgets, drawn
  * with the Workbench pens: raised bevels for buttons, ridges for string gadgets, recessed boxes
  * for lists and sliders.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/gadtools.h>

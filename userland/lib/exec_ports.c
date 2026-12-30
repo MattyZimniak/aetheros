@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — exec: tasks, signals, message ports (see include/aether/exec.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/exec.h>

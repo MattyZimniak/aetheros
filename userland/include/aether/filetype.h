@@ -2,7 +2,7 @@
  * AetherOS libaether — file types (as DataTypes and DefIcons on the Amiga): what a file is, by its
  * contents first (magic bytes), then by its name; each type has a group (its icon), a description
  * and a default tool that Workbench uses on a double click.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * The types come from DEVS:DataTypes/filetypes (text, one type per line, editable), else from the
  * built-in list. A line:

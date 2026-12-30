@@ -1,7 +1,7 @@
 #!/bin/sh
 # AetherOS — the Linux base for Linux programs (AppImage, Wayland, X11): Ubuntu 24.04 with the usual
 # libraries, packed as one read-only squashfs file for SYS:Linux.
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 #
 #   [SETS="gtk qt mesa media fonts"] [OUT=dir] scripts/build-linuxbase.sh
 #

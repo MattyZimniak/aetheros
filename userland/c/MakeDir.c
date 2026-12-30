@@ -1,6 +1,6 @@
 /*
  * AetherOS C:MakeDir — create drawers.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   NAME/M/A,ALL/S      (ALL: also the drawers on the way)
  */
 #include "cmd.h"

@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — AmigaDOS paths on top of Linux.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * Programs speak Amiga paths ("Work:Projekty/list.txt", "SYS:C/Dir", "/" = parent dir);
  * the files live on ext4. This layer turns one into the other.

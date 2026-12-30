@@ -1,4 +1,4 @@
-/* AetherOS — the Linux base in SYS:Linux (see aether/linuxbase.h). SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS — the Linux base in SYS:Linux (see aether/linuxbase.h). SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #define _GNU_SOURCE
 #include <aether/dos.h>
 #include <aether/linuxbase.h>

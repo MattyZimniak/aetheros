@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:Prefs/Input — keyboard (XKB layout, key repeat) and mouse/touchpad (libinput):
  * ENV:Sys/keyboard.prefs and ENV:Sys/pointer.prefs. aether-display applies them at once.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #include "prefsui.h"
 

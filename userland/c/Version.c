@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Version — the system's version, or a file's "$VER:" string.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   NAME,VERSION/N,REVISION/N,FILE/S,FULL/S,RES/S
  * Without NAME: AetherOS and the Kickstart (Linux) version. With NAME: a program or library on
  * the command path, LIBS: or a given path; its "$VER: name ver.rev (date)" is printed.

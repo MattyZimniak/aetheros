@@ -1,6 +1,6 @@
 /*
  * AetherOS SYS:System/aether-wayland — Linux programs (Wayland) in AetherOS windows.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * A Wayland compositor whose output is the AetherOS display: every xdg_toplevel becomes an
  * AetherOS window with the 3.x frame and gadgets (server-side decorations), every xdg_popup a

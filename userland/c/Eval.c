@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Eval — integer arithmetic, as AmigaDOS Eval.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   Eval 3 + 4 * 2          -> 11
  *   Eval VALUE1/A,OP,VALUE2/M,TO/K,LFORMAT/K   (operators: + - * / mod & | ^ << >> ~ and parentheses)

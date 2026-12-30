@@ -1,5 +1,5 @@
 /* AetherOS — the Linux base: read-only squashfs files in SYS:Linux, one of them mounted at
- * $AETHER_RUN/linux for C:RunLinux. SPDX-License-Identifier: GPL-3.0-or-later */
+ * $AETHER_RUN/linux for C:RunLinux. SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #ifndef AETHER_LINUXBASE_H
 #define AETHER_LINUXBASE_H
 

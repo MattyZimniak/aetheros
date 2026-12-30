@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Dir — directory contents: drawers first, then files in two columns.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   DIR,OPT/K,ALL/S,DIRS/S,FILES/S,INTER/S
  */
 #include "cmd.h"

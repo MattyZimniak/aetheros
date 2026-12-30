@@ -1,6 +1,6 @@
 /*
  * AetherOS C:List — directory contents with size, protection and date.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   DIR/M,P=PAT/K,KEYS/S,DATES/S,NODATES/S,TO/K,SUB/K,SINCE/K,UPTO/K,QUICK/S,BLOCK/S,NOHEAD/S,
  *   FILES/S,DIRS/S,LFORMAT/K,ALL/S
  * LFORMAT: %N name, %S size... as AmigaDOS: %N name, %L size, %A protection, %D date, %T time,

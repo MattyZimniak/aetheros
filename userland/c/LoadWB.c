@@ -1,6 +1,6 @@
 /*
  * AetherOS C:LoadWB — starts the Workbench (SYS:System/Workbench) unless it runs already.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   LoadWB [DELAY/S] [NEWPATH/S] [DEBUG/S]      (the switches of AmigaOS are accepted, not needed)
  */

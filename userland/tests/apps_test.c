@@ -1,6 +1,6 @@
 /*
  * AetherOS — Ed and MultiView: pictures (PNG, IFF ILBM), text, typing with undo, saving.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   apps_test BUILD DIR OUT_PREFIX    (aether-display mem:960x600 running, AETHER_RUN set; DIR has
  *                                      obraz.png, obraz.iff, tekst.txt)
  */

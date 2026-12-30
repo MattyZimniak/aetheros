@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Type — show the contents of files.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   FROM/A/M,TO/K,OPT/K,HEX/S,NUMBER/S
  */
 #include "cmd.h"

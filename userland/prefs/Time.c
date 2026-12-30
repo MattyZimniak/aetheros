@@ -3,7 +3,7 @@
  * ENV:Sys/time.prefs (zone=Europe/Warsaw, ntp=1). The zone is in use at once for every program
  * (/etc/localtime points to it); aether-init sets the time from the internet at each start when
  * ntp=1.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #include "prefsui.h"
 #include <aether/dos.h>

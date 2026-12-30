@@ -157,9 +157,15 @@ na partycji EFI.
 
 ## Licencja
 
-Cały kod AetherOS: **GPL-3.0-or-later** — `LICENSE.GPL-3`. AROS i jego łaty (APL 1.1) zostały
-usunięte z repozytorium w N4; zostały w historii git.
-Czcionki: DejaVu (licencja Bitstream Vera/DejaVu), Terminus (SIL OFL 1.1) — `userland/fonts/`.
+Cały kod AetherOS: **Liberty & Reciprocity License (LCL) 1.5** — `LICENSE`
+(w nagłówkach plików: `SPDX-License-Identifier: LicenseRef-LCL-1.5`).
+Wcześniejsze wersje (do commita `98280ca` włącznie) zostały wydane na GPL-3.0-or-later i na tej
+licencji pozostają dostępne w historii git. AROS i jego łaty (APL 1.1) zostały usunięte z
+repozytorium w N4; zostały w historii git.
+Składniki innych autorów zachowują swoje licencje: czcionki DejaVu (licencja Bitstream Vera/DejaVu),
+Terminus (SIL OFL 1.1), Topaz Unicode (ISC) — `userland/fonts/`; GTK-NoCSD (GPL-3.0-or-later),
+budowane osobno w bazie Linuksa przez `scripts/build-linuxbase.sh`; jądro Linux, busybox i
+programy z bazy Ubuntu — na swoich licencjach, jako osobne programy w tym samym obrazie.
 stb_image: MIT albo domena publiczna — `userland/third_party/stb/`.
 AmigaOS 3.2.3 jest wyłącznie wzorem: zachowanie odtwarzamy z dokumentacji, bez kopiowania kodu ani
 nagłówków NDK.

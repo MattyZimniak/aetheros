@@ -1,7 +1,7 @@
 /*
  * AetherOS aether-display — screen output: DRM/KMS (two buffers flipped on vertical blank, so
  * nothing tears; hardware pointer), fbdev, or memory (tests).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include "display.h"

@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — intuition client: windows on aether-display (see include/aether/intuition.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/intuition.h>

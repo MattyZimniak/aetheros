@@ -1,7 +1,7 @@
 # AetherOS userland
 
 Natywny, amigowy userland AetherOS na jądrze Linuksa. Czyste C (C11), `make`, licencja
-**GPL-3.0-or-later** (tekst: `../LICENSE.GPL-3`). Architektura: `../docs/architektura.md`.
+**LCL 1.5** (tekst: `../LICENSE`). Architektura: `../docs/architektura.md`.
 
 ```
 make          # build/libaether.a, build/libaether.so

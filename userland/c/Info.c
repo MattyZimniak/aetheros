@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Info — volumes: size, used, free, how full.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   DEVICE
  */
 #include "cmd.h"

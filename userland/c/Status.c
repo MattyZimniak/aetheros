@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Status — the Shell processes (CLIs) and what they are running.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   PROCESS/N,FULL/S,TCB/S,CLI=ALL/S,COM=COMMAND/K
  * With COMMAND: the number of the CLI running it (for Break), WARN if none.
  */

@@ -1,7 +1,7 @@
 /*
  * AetherOS — Workbench test: the backdrop with volumes, a drawer opened by a double click, the list
  * view from the menu, Amiga+K, then Quit with its requester.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *   wb_test WORKBENCH OUT_PREFIX     (aether-display mem:960x600 running, AETHER_RUN set)
  */
 #define _GNU_SOURCE

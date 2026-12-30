@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — intuition: windows on the AetherOS display.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * aether-display owns the screen. A program opens windows; each window's inside is a buffer
  * of 32-bit pixels in memory shared with the display. The program draws there (graphics.h,

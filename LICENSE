@@ -1,0 +1,130 @@
+LIBERTY & RECIPROCITY LICENSE (LCL)
+Version 1.5 (Strong Copyleft / Network Variant)
+
+Copyright (c) 2026 MattyZimniak
+
+PREAMBLE
+This license constitutes a voluntary exchange agreement between the Author and the
+Recipient. No one is obligated to use the Software; using, modifying, or
+distributing it constitutes full acceptance of the terms below.
+
+The purpose of this license is to protect code freedom, property rights over
+private hardware, the principle of reciprocity, and user autonomy against
+coercion, violence, and surveillance. The Author hereby declares firm opposition
+to all totalitarian, chauvinistic, and violence-based ideologies—in particular
+communism, Nazism, fascism, Banderism, and Islamism—which seek to abolish
+individual rights, eliminate private property, or impose ideological coercion.
+This declaration serves as interpretive context for the operative provisions of
+this license below.
+
+DEFINITIONS AND MERE AGGREGATION
+a) "Software" means the source code, binary files, and documentation covered
+by this license.
+b) "Derivative Work" means any modification, extension, translation, or other
+program that incorporates the Software or a substantial portion thereof.
+c) "Network Provision" means enabling users to interact remotely with the
+Software or a Derivative Work over a computer network (including in a SaaS or
+cloud model).
+d) Mere Aggregation: Placing the Software or a Derivative Work on the same
+storage medium, system image (e.g., ISO), disk, or within a single distribution
+alongside independent programs (such as the Linux kernel, GRUB or systemd-boot
+bootloaders, or other system utilities) that communicate with the Software
+solely through standard system interfaces and do not form a single executable
+program with it, does not make those independent programs Derivative Works and
+does not subject them to the terms of this license.
+
+FREEDOM OF USE AND COMMERCIALIZATION
+Every natural person and private entity has the right, free of charge, to:
+a) run and study the Software for any lawful purpose;
+b) modify the Software and create Derivative Works;
+c) sell copies of the Software, provide paid support services, and conduct
+commercial activities based on it without paying license fees to the Author,
+provided that all requirements of this license are observed.
+
+PRINCIPLE OF RECIPROCITY (STRONG COPYLEFT + NETWORK CLAUSE)
+a) Distribution: Any distribution of the Software or a Derivative Work (in
+source or binary form) requires making the complete, readily buildable source
+code of the entire Derivative Work available under the terms of this LCL v1.5
+license.
+b) Network Provision (SaaS): If an entity modifies the Software and makes it
+available to users remotely over a network (even without distributing an
+installation file), it is obligated to provide those users—prominently and free
+of charge—with the complete source code of the modified version along with
+build instructions.
+c) Private Use: Modifications made solely for private, local use (without
+distribution and without Network Provision) are not subject to the publication
+requirement.
+
+INTEGRITY, NAME, AND MERIT-BASED NEUTRALITY
+a) Name Protection: Creators of Derivative Works may not use the original
+project name or the Author's trademark in a manner suggesting that the
+modification originates from or is endorsed by the Author.
+b) Neutrality: Maintainers and distributors of Derivative Works may not make
+the acceptance of technical contributions (patches, code) conditional upon
+ideological or political declarations, or acceptance of codes of conduct
+extending beyond technical code quality and basic professional cooperation.
+
+ANTI-TOTALITARIAN, ANTI-DRM, AND ANTI-TERRORISM CLAUSE (OPERATIVE CRITERIA)
+This license terminates automatically and immediately (without the right to a
+cure period) for any entity, institution, or person that uses the Software or
+a Derivative Work to:
+a) terrorist activity or violence: plan, carry out, finance, facilitate, or
+promote acts of violence against civilians or critical infrastructure in order
+to intimidate the public or compel specific actions from individuals, private
+entities, or authorities;
+b) cooperation with sanctioned entities: be used, modified, or distributed by
+natural persons, organizations, or state bodies listed on widely recognized
+international sanctions and terrorist lists (in particular UN, EU, OFAC/US) for
+human rights abuses, terrorist activity, or unlawful expropriations;
+c) systems of coercion and expropriation: support, deploy, or operate systems
+of forced expropriation, abolition of private property, or class, ethnic, or
+religious hatred leading to violence;
+d) censorship and surveillance: conduct political censorship, mass surveillance
+of citizens without judicial oversight, or develop social credit systems;
+e) technical disempowerment (anti-DRM): apply technical restrictions (DRM,
+closed hardware keys) that prevent the rightful owner of hardware from running
+their own modified copy of the Software on their device.
+
+PROHIBITION OF AGE VERIFICATION, UNNECESSARY ONLINE ACCOUNTS, AND TELEMETRY
+a) Ban on Age Verification with Data Export: It is prohibited to modify the
+Software in a way that enforces remote age verification, scanning of identity
+documents, biometrics, or communication with an external identity broker. Only
+local prompts or parental control mechanisms operating entirely on the user's
+device without transmitting data externally are permitted.
+b) Local-First Principle (Ban on Unnecessary Accounts): It is prohibited to
+require online account registration, an email address, a phone number, or a
+persistent internet connection for features that can technically operate
+locally. Network features (e.g., synchronization) may only be optional.
+c) Ban on Mandatory Telemetry and Activation: It is prohibited to embed
+mandatory telemetry, user tracking, or remote activation and license-checking
+mechanisms ("phone home") into local features.
+d) Data Export: Local user data must remain in a format that allows full export
+and readability without logging into external services.
+
+CURE PERIOD
+In the event of an unintentional or technical breach of Sections 3, 4, or 6
+(such as omitting build instructions, missing attribution, or inadvertently
+including a dependency violating the local-first principle), the Recipient's
+rights under this license do not terminate immediately, provided the Recipient
+ceases the violation and fully cures it within 30 calendar days of becoming
+aware of it (including upon receiving written or electronic notice from the
+Author). The cure period does not apply to willful or gross violations under
+Section 5.
+
+NO WARRANTY AND LIMITATION OF LIABILITY
+The Software is provided "AS IS", without warranty of any kind, express or
+implied, including warranties of merchantability or fitness for a particular
+purpose. Neither the Author nor contributors shall be liable for any damages
+arising from the use or inability to use the Software.
+
+DISPUTE RESOLUTION AND SEVERABILITY
+a) Hybrid Model: In the event of a dispute regarding a breach of this license,
+the parties shall first attempt to resolve it amicably through voluntary
+mediation or private arbitration. If no agreement is reached within 30 days
+(or in the event of a gross breach requiring urgent injunctive relief), the
+entitled party may pursue its claims before the competent ordinary court under
+the law of the Author's place of residence or registered office.
+b) Severability: If any provision of this license is held to be invalid,
+unlawful, or unenforceable in a given jurisdiction, this shall not affect the
+validity and enforceability of the remaining provisions, which shall remain in
+full force and effect.

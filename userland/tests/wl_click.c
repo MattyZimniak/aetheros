@@ -1,4 +1,4 @@
-/* AetherOS — a click at a screen point (test helper). SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS — a click at a screen point (test helper). SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #include <aether/intuition.h>
 #include "../lib/display_proto.h"
 #include <stdlib.h>

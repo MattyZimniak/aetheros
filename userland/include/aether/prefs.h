@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — settings files: ENV:Sys/NAME.prefs (in use) and ENVARC:Sys/NAME.prefs
  * (kept over restarts), as lines "key=value" with ";" comments.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * Prefs programs: Save writes both, Use only ENV:, Cancel nothing. Programs that use a setting
  * read ENV: (aether-display watches ENV:Sys and applies input settings at once).

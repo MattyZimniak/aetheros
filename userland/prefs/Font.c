@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:Prefs/Font — the system font (Shell, text: fixed width) and the screen font (titles,
  * menus, gadgets): ENV:Sys/font.prefs. Fonts are the files in FONTS: (TrueType, OpenType, PSF).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * The sample under each list is a widget class of its own: a subclass outside libaether.
  */

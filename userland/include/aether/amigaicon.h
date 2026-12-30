@@ -3,7 +3,7 @@
  * the DiskObject (type, default tool, tool types, position, drawer window, stack) with its
  * classic planar images, and the GlowIcons data of OS 3.5+ (FORM ICON: FACE, IMAG ×2, up to 256
  * colours with a transparent pen, RLE). Byte order big-endian, as on the Amiga.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_AMIGAICON_H
 #define AETHER_AMIGAICON_H

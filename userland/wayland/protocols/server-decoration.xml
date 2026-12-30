@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- AetherOS: the interface of KDE's server decoration protocol, written down from its specification,
      which GTK 3 and Qt 5 use to leave the window frame to the server.
-     SPDX-License-Identifier: GPL-3.0-or-later -->
+     SPDX-License-Identifier: LicenseRef-LCL-1.5 -->
 <protocol name="server_decoration">
   <interface name="org_kde_kwin_server_decoration_manager" version="1">
     <request name="create">

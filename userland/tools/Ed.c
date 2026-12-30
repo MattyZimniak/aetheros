@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:Tools/Ed — a text editor in a window: UTF-8, selection with the mouse and Shift,
  * the clipboard, undo, find and replace, go to line; the position in the screen title.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   Ed [FILE]        FILE: an Amiga path (Work:Notatki.txt) or a Linux path
  */

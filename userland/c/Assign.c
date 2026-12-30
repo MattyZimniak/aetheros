@@ -1,6 +1,6 @@
 /*
  * AetherOS C:Assign — list or change volumes and logical device names.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  *   Assign                         list volumes and assigns
  *   Assign NAME: dir               NAME: points at dir (replaces what it was)

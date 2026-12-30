@@ -1,6 +1,6 @@
 /*
  * AetherOS libaether — AmigaDOS paths on top of Linux (see include/aether/dos.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/dos.h>

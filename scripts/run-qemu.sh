@@ -1,6 +1,6 @@
 #!/bin/sh
 # AetherOS — the QEMU image in a window: UEFI (OVMF), the image as a USB stick, sound, network.
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-LCL-1.5
 #
 #   scripts/run-qemu.sh [IMAGE]          (default image-aether-qemu/aether-usb.img)
 set -eu

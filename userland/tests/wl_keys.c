@@ -1,4 +1,4 @@
-/* AetherOS — keys typed as a keyboard would (test helper). SPDX-License-Identifier: GPL-3.0-or-later */
+/* AetherOS — keys typed as a keyboard would (test helper). SPDX-License-Identifier: LicenseRef-LCL-1.5 */
 #include <aether/intuition.h>
 #include "../lib/display_proto.h"
 #include <linux/input-event-codes.h>

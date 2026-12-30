@@ -1,5 +1,5 @@
 #!/bin/busybox sh
-# AetherOS: DHCP for aether-init (busybox udhcpc). SPDX-License-Identifier: GPL-3.0-or-later
+# AetherOS: DHCP for aether-init (busybox udhcpc). SPDX-License-Identifier: LicenseRef-LCL-1.5
 case "$1" in
 deconfig)
     /bin/busybox ip addr flush dev "$interface"

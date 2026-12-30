@@ -2,7 +2,7 @@
  * AetherOS libaether — AppImages and a read-only squashfs 4.0 reader (see aether/appimage.h).
  * Written from the squashfs on-disk format: superblock, metadata blocks (8 KiB, 2-byte header),
  * inode and directory tables, data blocks and fragments. Compressors: gzip, xz, zstd.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/appimage.h>

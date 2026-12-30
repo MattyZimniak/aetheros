@@ -1,7 +1,7 @@
 /*
  * AetherOS SYS:System/Workbench — the Workbench: volume icons on the screen's backdrop, drawer
  * windows with icons (or a list by name), opening, starting programs, the Workbench menus.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  *
  * Started by C:LoadWB from the Startup-Sequence. Drawers follow changes on disk by themselves
  * (inotify). Icons and default tools come from the file types (DEVS:DataTypes/filetypes, as
@@ -1292,7 +1292,7 @@ static void about(void)
     }
     char msg[600];
     long cpus = sysconf(_SC_NPROCESSORS_ONLN);
-    snprintf(msg, sizeof(msg), "%s\nWorkbench na Kickstarcie Linux\nProcesory: %ld\n\nGPL-3.0-or-later", ver, cpus);
+    snprintf(msg, sizeof(msg), "%s\nWorkbench na Kickstarcie Linux\nProcesory: %ld\n\nLicencja: LCL 1.5 (LICENSE)", ver, cpus);
     ag_easy_request("O systemie", msg, "OK");
 }
 

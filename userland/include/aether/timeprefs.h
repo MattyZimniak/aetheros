@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — time: the time zone (SYS:Locale/zoneinfo, chosen in Prefs/Time), setting the
  * clock (and the hardware clock, in UTC), and the time from the internet (SNTP).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_TIMEPREFS_H
 #define AETHER_TIMEPREFS_H

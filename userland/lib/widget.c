@@ -1,7 +1,7 @@
 /*
  * AetherOS libaether — widgets (see include/aether/widget.h): the base, layout groups, the
  * standard widgets in the AmigaOS 3.2 look, the window that runs them.
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #define _GNU_SOURCE
 #include <aether/widget.h>

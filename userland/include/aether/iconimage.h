@@ -3,7 +3,7 @@
  * OS4's DualPNG icons. NAME.info may be a PNG (the normal image), optionally followed by a second
  * PNG (the selected one); without it, the selected image is made from the first (brighter, with a
  * glow round its shape). AppImages give their picture from inside (aether/appimage.h).
- * SPDX-License-Identifier: GPL-3.0-or-later
+ * SPDX-License-Identifier: LicenseRef-LCL-1.5
  */
 #ifndef AETHER_ICONIMAGE_H
 #define AETHER_ICONIMAGE_H
