@@ -62,10 +62,10 @@ static void scale_into(const unsigned char *src, int sw, int sh, uint32_t *dst, 
     }
 }
 
-/* The selected look made from the normal image, as GlowIcons draw it: the picture a little warmer
- * and brighter, ringed by a solid yellow line and an orange one outside it (fading out). */
-static const uint32_t glow_rgb[GLOW + 1] = { 0, 0xFFEE00, 0xFF9900, 0xFF8800 };
-static const uint32_t glow_a[GLOW + 1] = { 0, 255, 230, 90 };
+/* The selected look made from the normal image, as 3.2's GlowIcons behave: the picture darkened by
+ * about 30 %, ringed by a glow — in AetherOS's colours a line of ember, then safelight, fading. */
+static const uint32_t glow_rgb[GLOW + 1] = { 0, 0xE05D44, 0xC84630, 0x8A2E20 };
+static const uint32_t glow_a[GLOW + 1] = { 0, 255, 220, 110 };
 
 static uint32_t *make_selected(const uint32_t *img, int w, int h)
 {
@@ -90,11 +90,8 @@ static uint32_t *make_selected(const uint32_t *img, int w, int h)
                 }
             uint32_t ga = best <= GLOW ? glow_a[best] : 0, gc = best <= GLOW ? glow_rgb[best] : 0;
             uint32_t gr = (gc >> 16) & 255, gg = (gc >> 8) & 255, gb = gc & 255;
-            /* warmer and brighter: towards a pale gold */
-            uint32_t r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
-            r += (255 - r) * 18 / 100;
-            g += (255 - g) * 10 / 100;
-            b = b * 94 / 100;
+            /* darker by about 30 %, so that the glow stands out */
+            uint32_t r = ((p >> 16) & 255) * 7 / 10, g = ((p >> 8) & 255) * 7 / 10, b = (p & 255) * 7 / 10;
             /* the picture over the glow */
             uint32_t oa = a + ga * (255 - a) / 255;
             if (!oa)

@@ -12,7 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GHOST     0x888888u
+#define GHOST     PEN_GHOST
 #define SCROLL_W  16
 
 struct AGadList *ag_new(struct AWindow *win)
@@ -266,7 +266,7 @@ static void draw_string(struct AGadList *gl, struct ARastPort *rp, struct AGadge
     int act = gl->active == g;
     ridge(rp, g->x, g->y, g->w, g->h);
     int ix = g->x + 4, iw = g->w - 8;
-    fill(rp, g->x + 2, g->y + 2, g->x + g->w - 3, g->y + g->h - 3, PEN_BACKGROUND);
+    fill(rp, g->x + 2, g->y + 2, g->x + g->w - 3, g->y + g->h - 3, PEN_RECESS);
     char shown[4200];
     shown_text(g, shown, sizeof(shown));
     int cur = shown_index(g, g->cursor);
@@ -290,7 +290,7 @@ static void draw_string(struct AGadList *gl, struct ARastPort *rp, struct AGadge
     {
         char one[8] = { 0 };
         memcpy(one, shown + cur, (size_t)(utf8_nextpos(shown, cur) - cur));
-        text_at(rp, f, cx, g->y, g->h, one, PEN_SHINE);
+        text_at(rp, f, cx, g->y, g->h, one, PEN_FILLTEXT);
     }
     rp->cx0 = save_x0;
     rp->cx1 = save_x1;
@@ -328,7 +328,7 @@ static void draw_list(struct AGadList *gl, struct ARastPort *rp, struct AGadget 
     struct AFont *f = gl->font;
     int lw = g->w - SCROLL_W;
     aeth_bevel(rp, g->x, g->y, lw, g->h, 1);
-    fill(rp, g->x + 1, g->y + 1, g->x + lw - 2, g->y + g->h - 2, PEN_BACKGROUND);
+    fill(rp, g->x + 1, g->y + 1, g->x + lw - 2, g->y + g->h - 2, PEN_RECESS);
     int rows = list_rows(gl, g), rh = row_h(gl);
     int save_x1 = rp->cx1;
     if (rp->cx1 > g->x + lw - 2) rp->cx1 = g->x + lw - 2;
@@ -338,7 +338,7 @@ static void draw_list(struct AGadList *gl, struct ARastPort *rp, struct AGadget 
         int sel = i == g->value;
         if (sel)
             fill(rp, g->x + 2, y, g->x + lw - 3, y + rh - 1, PEN_FILL);
-        text_at(rp, f, g->x + 6, y, rh, g->labels[i], g->disabled ? GHOST : sel ? PEN_SHINE : PEN_TEXT);
+        text_at(rp, f, g->x + 6, y, rh, g->labels[i], g->disabled ? GHOST : sel ? PEN_FILLTEXT : PEN_TEXT);
     }
     rp->cx1 = save_x1;
     /* the scroller: a recessed track with a raised knob, two arrow buttons below */
@@ -375,7 +375,7 @@ void ag_draw(struct AGadList *gl, struct AGadget *g)
     switch (g->kind)
     {
     case BUTTON_KIND:
-        fill(rp, g->x, g->y, g->x + g->w - 1, g->y + g->h - 1, pressed ? PEN_FILL : PEN_BACKGROUND);
+        fill(rp, g->x, g->y, g->x + g->w - 1, g->y + g->h - 1, pressed ? PEN_PRESSED : PEN_BUTTON);
         aeth_bevel(rp, g->x, g->y, g->w, g->h, pressed);
         text_center(rp, f, g->x, g->y, g->w, g->h, g->label, pressed ? PEN_SHINE : tc);
         break;
@@ -405,7 +405,7 @@ void ag_draw(struct AGadList *gl, struct AGadget *g)
     case CYCLE_KIND:
     {
         label_left(gl, rp, g);
-        fill(rp, g->x, g->y, g->x + g->w - 1, g->y + g->h - 1, pressed ? PEN_FILL : PEN_BACKGROUND);
+        fill(rp, g->x, g->y, g->x + g->w - 1, g->y + g->h - 1, pressed ? PEN_PRESSED : PEN_BUTTON);
         aeth_bevel(rp, g->x, g->y, g->w, g->h, pressed);
         draw_cycle_glyph(rp, g->x + 2, g->y, g->h, pressed ? PEN_SHINE : tc);
         int sep = g->x + g->h + 2;

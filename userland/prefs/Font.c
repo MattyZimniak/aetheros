@@ -26,7 +26,7 @@ static void sample_measure(AWidget *w, int *mw, int *mh) { *mw = 320; *mh = 34; 
 static void sample_draw(AWidget *w, struct ARastPort *rp)
 {
     Sample *s = (Sample *)w;
-    rp->apen = PEN_SHINE;
+    rp->apen = PEN_RECESS;
     aeth_rect_fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1);
     aeth_bevel(rp, w->x, w->y, w->w, w->h, 1);
     long i = aw_get(s->list);

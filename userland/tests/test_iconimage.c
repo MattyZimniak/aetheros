@@ -35,18 +35,18 @@ int main(void)
     CHECK(ic.img[0][0] == 0);
     aeth_icon_free(&ic);
 
-    /* one image: the selected one is made, brighter, with a glow next to the shape */
+    /* one image: the selected one is made, darker (as 3.2.3), with a glow next to the shape */
     CHECK(aeth_icon_write_info(path, a, NULL, W, H) == 0);
     CHECK(aeth_icon_from_info(path, W, H, &ic) == 0 && !ic.real_selected);
     uint32_t n = ic.img[0][18 * W + 24], s = ic.img[1][18 * W + 24];
-    CHECK(((s >> 16) & 255) > ((n >> 16) & 255) && ((s >> 8) & 255) > ((n >> 8) & 255));   /* warmer, brighter */
+    CHECK(((s >> 16) & 255) == ((n >> 16) & 255) * 7 / 10 && ((s >> 8) & 255) == ((n >> 8) & 255) * 7 / 10);   /* 30 % darker */
     int edge = 0;
     while (edge < W && (ic.img[0][18 * W + edge] >> 24) < 128)
         edge++;
     CHECK(edge > 2 && edge < W);
     CHECK(ic.img[0][18 * W + edge - 2] == 0 && (ic.img[1][18 * W + edge - 2] >> 24) > 0);   /* the glow */
     uint32_t gl = ic.img[1][18 * W + edge - 1];
-    CHECK(((gl >> 16) & 255) > (gl & 255) + 60);                                         /* golden, not blue */
+    CHECK(((gl >> 16) & 255) > (gl & 255) + 60);                                         /* safelight red, not blue */
     CHECK(ic.img[1][0] == 0);
     aeth_icon_free(&ic);
 

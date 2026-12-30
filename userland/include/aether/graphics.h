@@ -12,16 +12,29 @@
 #include <stdint.h>
 #include <stddef.h>
 
-/* Workbench pens, the 3.2 look: grey-blue background, black and white for bevels, blue for the
- * active window; a light blue for the screen's bar and the windows' pattern, a light grey desk */
-#define PEN_BACKGROUND  0xA7B5CAu
-#define PEN_SHADOW      0x000000u
-#define PEN_SHINE       0xFFFFFFu
-#define PEN_FILL        0x6688EBu
-#define PEN_LIGHT       0xCFE1FBu
-#define PEN_DESKTOP     0xDDDDDDu
-#define PEN_TEXT        0x000000u
-#define PEN_HIGHLIGHT   0xFFFFFFu
+/* AetherOS's own look, "Darkroom": Amiga shapes and bevels in the colours of a photographic
+ * darkroom — warm black and graphite, cream text, a safelight red for what is selected or active.
+ * The roles of the Workbench pens stay those of 3.2 (background, shadow, shine, fill, text). */
+#define PEN_BACKGROUND  0x1C1919u   /* graphite: windows and panels */
+#define PEN_SHADOW      0x0B0909u   /* bevel, dark edge */
+#define PEN_SHINE       0x3A3331u   /* bevel, light edge */
+#define PEN_FILL        0xC84630u   /* safelight: selection, focus, progress */
+#define PEN_LIGHT       0x2E1414u   /* the lamp: the screen's bar, the active title bar */
+#define PEN_DESKTOP     0x121010u   /* the desk: warm black */
+#define PEN_TEXT        0xD8CFC7u   /* paper: text */
+#define PEN_HIGHLIGHT   0xE05D44u   /* ember: under the pointer, a pressed button's accent */
+#define PEN_FILLTEXT    0xF0E6DEu   /* text on the safelight */
+#define PEN_RECESS      0x141212u   /* recessed: string fields, lists, text areas */
+#define PEN_DIM         0x8F857Eu   /* dimmed text, labels */
+#define PEN_GHOST       0x5A534Eu   /* disabled */
+#define PEN_TITLE_OFF   0x242020u   /* an inactive window's title bar */
+#define PEN_FRAME_OFF   0x2E2A2Au   /* an inactive window's frame */
+#define PEN_BUTTON      0x252121u   /* a button */
+#define PEN_PRESSED     0x191616u   /* a pressed button */
+#define PEN_PAPER       0xCFC6BEu   /* paper and metal in drawn icons */
+#define PEN_OK          0x6E9E6Eu
+#define PEN_WARN        0xD18F3Bu
+#define PEN_ERROR       0xD94141u
 
 struct AFontGlyph;
 

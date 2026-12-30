@@ -22,9 +22,10 @@
 #define DD_SIZE         56
 #define IMG_SIZE        20
 
-/* Workbench 3.x's first pens: grey, black, white, blue; then MagicWB's four */
-const uint32_t aeth_wb_pens[8] = { PEN_BACKGROUND, 0x000000, 0xFFFFFF, PEN_FILL,
-                                   0x999999, 0x777777, 0xBBAA99, 0xFFAA99 };
+/* the Workbench's first pens, as classic icons use them (on the Amiga they take the screen's
+ * colours): background, dark, light, fill; then MagicWB's four, in warm darkroom tones */
+const uint32_t aeth_wb_pens[8] = { PEN_BACKGROUND, PEN_SHADOW, PEN_PAPER, PEN_FILL,
+                                   0x6A6260, 0x4A4442, 0xA89888, 0xD89080 };
 
 /* ------------------------------------------------------------------ reading */
 

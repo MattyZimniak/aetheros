@@ -296,7 +296,7 @@ static void render(void)
     }
     else
     {
-        rp->apen = PEN_SHINE;
+        rp->apen = PEN_RECESS;
         aeth_rect_fill(rp, 0, 0, W - 1, H - 1);
         rp->apen = PEN_TEXT;
         if (message[0])

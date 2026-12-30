@@ -130,7 +130,9 @@ static void draw_symbol(struct ARastPort *rp, const struct gadimg *g, int x, int
             char c = g->rows[j][i];
             if (c == '.')
                 continue;
-            rp->apen = c == '#' ? PEN_SHADOW : c == 'g' || !act ? PEN_BACKGROUND : PEN_SHINE;
+            /* Amiga shapes, Darkroom colours: lines in paper (dimmed when inactive), the white
+             * parts in the safelight, the grey ones in graphite */
+            rp->apen = c == '#' ? (act ? PEN_TEXT : PEN_DIM) : c == 'g' ? PEN_SHINE : act ? PEN_FILL : PEN_GHOST;
             aeth_write_pixel(rp, ox + i, oy + j);
         }
 }
@@ -156,7 +158,7 @@ static void draw_window(struct win *w)
     if (!(w->flags & (WFLG_BORDERLESS | WFLG_POPUP)))
     {
         int act = (w == active);
-        uint32_t fill = act ? PEN_FILL : PEN_BACKGROUND;
+        uint32_t fill = act ? PEN_LIGHT : PEN_FRAME_OFF;
         /* the frame, filled; the outer edge raised */
         rp->apen = fill;
         aeth_rect_fill(rp, ox, oy, ox + ow - 1, oy + bt - 1);
@@ -164,9 +166,11 @@ static void draw_window(struct win *w)
         aeth_rect_fill(rp, ox + ow - br, oy + bt, ox + ow - 1, oy + oh - 1);
         aeth_rect_fill(rp, ox, oy + oh - bb, ox + ow - 1, oy + oh - 1);
         gadget_box(rp, ox, oy, ow, oh, 1, 0);
-        /* the inside's edge, recessed: black above and left, white right and below */
-        rp->apen = PEN_SHADOW;
+        /* the inside's edge, recessed: dark above and left, light right and below; under an
+         * active window's title a line of safelight */
+        rp->apen = act ? PEN_FILL : PEN_SHADOW;
         aeth_rect_fill(rp, ox + 1, oy + bt - 1, ox + ow - 2, oy + bt - 1);
+        rp->apen = PEN_SHADOW;
         aeth_rect_fill(rp, ox + bl - 1, oy + bt - 1, ox + bl - 1, oy + oh - bb - 1);
         rp->apen = PEN_SHINE;
         aeth_rect_fill(rp, ox + ow - br, oy + bt, ox + ow - br, oy + oh - bb);
@@ -200,13 +204,18 @@ static void draw_window(struct win *w)
             gadget_box(rp, sx, sy, SIDE_W, SIDE_W, 1, mode == SIZE && grab == w);
             draw_symbol(rp, &g_size, sx + 1, sy + 1, SIDE_W - 2, SIDE_W - 2, act);
         }
-        /* the drag bar between them: raised too */
+        /* the drag bar between them: raised too; an inactive one a shade darker */
+        if (!act)
+        {
+            rp->apen = PEN_TITLE_OFF;
+            aeth_rect_fill(rp, left, oy, right - 1, oy + th - 1);
+        }
         gadget_box(rp, left, oy, right - left, th, 0, 0);
         /* title: black, after a gap */
         int save_cx1 = rp->cx1;
         if (right - 4 < rp->cx1)
             rp->cx1 = right - 4 > rp->cx0 ? right - 4 : rp->cx0;
-        rp->apen = PEN_TEXT;                 /* black on blue and on grey, as 3.2 */
+        rp->apen = act ? PEN_TEXT : PEN_DIM;   /* paper on the lamp; dimmed when inactive */
         rp->jam2 = 0;
         aeth_move(rp, left + font->width + 2, oy + 1 + (th - 1 - font->height) / 2 + font->baseline);
         aeth_text(rp, w->title, -1);
@@ -235,9 +244,9 @@ static void draw_screen_bar(void)
     if (active && active->stitle[0])
         snprintf(last, sizeof(last), "%s", active->stitle);
     aeth_text(rp, last, -1);
-    /* the screen's depth gadget: grey, at the bar's right end */
+    /* the screen's depth gadget, at the bar's right end */
     int gw = bar_h + 3, gx = out.width - gw;
-    rp->apen = PEN_BACKGROUND;
+    rp->apen = PEN_LIGHT;
     aeth_rect_fill(rp, gx, 1, out.width - 1, bar_h - 2);
     gadget_box(rp, gx, 0, gw, bar_h - 1, 0, 0);
     draw_symbol(rp, &g_depth, gx + 1, 1, gw - 2, bar_h - 2, 1);
@@ -268,7 +277,8 @@ static const char *arrow[] = {
 
 static uint32_t arrow_px(char c)
 {
-    return c == 'K' ? 0xFF000000u : c == 'W' ? 0xFFFFFFFFu : c == 'R' ? 0xFFE0402Au : 0;
+    /* the safelight pointer: red fill, a near-black outline, an ember edge */
+    return c == 'K' ? 0xFF000000u | PEN_SHADOW : c == 'W' ? 0xFF000000u | PEN_HIGHLIGHT : c == 'R' ? 0xFF000000u | PEN_FILL : 0;
 }
 
 static void draw_soft_pointer(void)

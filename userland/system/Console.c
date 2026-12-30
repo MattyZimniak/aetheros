@@ -46,7 +46,7 @@ static int sel_on, selecting, sel_x0, sel_y0, sel_x1, sel_y1;
 
 /* Workbench colours first: 0 grey background, 1 black text, 2 white, 3 blue; then the ANSI ones */
 static const uint32_t palette[] = {
-    PEN_BACKGROUND, 0x000000, 0xFFFFFF, PEN_FILL,
+    PEN_RECESS, PEN_TEXT, PEN_FILLTEXT, PEN_FILL,
     0x000000, 0xAA0000, 0x00AA00, 0xAA5500, 0x0000AA, 0xAA00AA, 0x00AAAA, 0xAAAAAA,
     0x555555, 0xFF5555, 0x55FF55, 0xFFFF55, 0x5555FF, 0xFF55FF, 0x55FFFF, 0xFFFFFF,
 };

@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GHOST    0x888888u
+#define GHOST    PEN_GHOST
 #define SPACING  6
 #define PAD      8
 #define SCROLL_W 16
@@ -478,7 +478,7 @@ static void button_measure(AWidget *w, int *mw, int *mh)
 static void button_draw(AWidget *w, struct ARastPort *rp)
 {
     Button *b = (Button *)w;
-    fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, b->pressed ? PEN_FILL : PEN_BACKGROUND);
+    fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, b->pressed ? PEN_PRESSED : PEN_BUTTON);
     aeth_bevel(rp, w->x, w->y, w->w, w->h, b->pressed);
     text_center(rp, w->x, w->y, w->w, w->h, b->text, b->pressed ? PEN_SHINE : tcol(w));
 }
@@ -599,11 +599,11 @@ static void chooser_draw(AWidget *w, struct ARastPort *rp)
 {
     Chooser *c = (Chooser *)w;
     int pr = c->b.pressed;
-    fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, pr ? PEN_FILL : PEN_BACKGROUND);
+    fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, pr ? PEN_PRESSED : PEN_BUTTON);
     aeth_bevel(rp, w->x, w->y, w->w, w->h, pr);
     /* the cycle glyph and its separator */
     int h = w->h, s = h / 2 - 2, cx = w->x + 2 + h / 2, cy = w->y + h / 2;
-    rp->apen = pr ? PEN_SHINE : tcol(w);
+    rp->apen = pr ? PEN_HIGHLIGHT : tcol(w);
     aeth_move(rp, cx + s / 2, cy - s / 2); aeth_draw(rp, cx - s / 2, cy - s / 2);
     aeth_draw(rp, cx - s / 2, cy + s / 2); aeth_draw(rp, cx + s / 2, cy + s / 2); aeth_draw(rp, cx + s / 2, cy - 1);
     aeth_move(rp, cx + s / 2 - 2, cy - 3); aeth_draw(rp, cx + s / 2, cy - 1); aeth_draw(rp, cx + s / 2 + 2, cy - 3);
@@ -611,7 +611,7 @@ static void chooser_draw(AWidget *w, struct ARastPort *rp)
     rp->apen = PEN_SHADOW; aeth_move(rp, sep, w->y + 3); aeth_draw(rp, sep, w->y + h - 4);
     rp->apen = PEN_SHINE; aeth_move(rp, sep + 1, w->y + 3); aeth_draw(rp, sep + 1, w->y + h - 4);
     text_center(rp, sep + 2, w->y, w->x + w->w - sep - 2, h, c->sel < c->n ? c->labels[c->sel] : "",
-                pr ? PEN_SHINE : tcol(w));
+                pr ? PEN_HIGHLIGHT : tcol(w));
 }
 
 static int chooser_input(AWidget *w, const AWInput *in)
@@ -701,7 +701,7 @@ static void string_draw(AWidget *w, struct ARastPort *rp)
     int act = w->win && w->win->focus == w;
     aeth_bevel(rp, w->x, w->y, w->w, w->h, 0);
     aeth_bevel(rp, w->x + 1, w->y + 1, w->w - 2, w->h - 2, 1);
-    fill(rp, w->x + 2, w->y + 2, w->x + w->w - 3, w->y + w->h - 3, PEN_BACKGROUND);
+    fill(rp, w->x + 2, w->y + 2, w->x + w->w - 3, w->y + w->h - 3, PEN_RECESS);
     char buf[4200];
     int cur;
     shown(s, buf, sizeof(buf), &cur);
@@ -723,7 +723,7 @@ static void string_draw(AWidget *w, struct ARastPort *rp)
     {
         char one[8] = { 0 };
         memcpy(one, buf + cur, (size_t)(u_next(buf, cur) - cur));
-        text_at(rp, cx, w->y, w->h, one, PEN_SHINE);
+        text_at(rp, cx, w->y, w->h, one, PEN_FILLTEXT);
     }
     rp->cx0 = sx0;
     rp->cx1 = sx1;
@@ -1087,7 +1087,7 @@ static void list_draw(AWidget *w, struct ARastPort *rp)
     List *l = (List *)w;
     int lw = w->w - SCROLL_W, rh = row_h(), rows = list_rows(l);
     aeth_bevel(rp, w->x, w->y, lw, w->h, 1);
-    fill(rp, w->x + 1, w->y + 1, w->x + lw - 2, w->y + w->h - 2, PEN_BACKGROUND);
+    fill(rp, w->x + 1, w->y + 1, w->x + lw - 2, w->y + w->h - 2, PEN_RECESS);
     int sx1 = rp->cx1;
     if (rp->cx1 > w->x + lw - 2) rp->cx1 = w->x + lw - 2;
     for (int r = 0; r < rows && l->top + r < l->n; r++)
@@ -1095,7 +1095,7 @@ static void list_draw(AWidget *w, struct ARastPort *rp)
         int i = l->top + r, y = w->y + 2 + r * rh, sel = i == l->sel;
         if (sel)
             fill(rp, w->x + 2, y, w->x + lw - 3, y + rh - 1, PEN_FILL);
-        text_at(rp, w->x + 6, y, rh, l->items[i], w->disabled ? GHOST : sel ? PEN_SHINE : PEN_TEXT);
+        text_at(rp, w->x + 6, y, rh, l->items[i], w->disabled ? GHOST : sel ? PEN_FILLTEXT : PEN_TEXT);
     }
     rp->cx1 = sx1;
     int sx = w->x + lw, ay1 = w->y + w->h - 2 * SCROLL_W;

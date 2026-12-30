@@ -20,7 +20,7 @@
 #define PAD      8              /* left and right inside a box */
 #define CHECK_W  14             /* room for the check mark */
 #define BAR_ITEM 6              /* height of a separator */
-#define GHOST    0x888888u
+#define GHOST    PEN_GHOST
 
 static struct AFont *layout_font;   /* of the last layout: sub boxes are placed with it */
 
@@ -171,7 +171,7 @@ void menu_draw_bar(struct menustrip *s, struct ARastPort *rp, struct AFont *f, i
             rp->apen = PEN_FILL;
             aeth_rect_fill(rp, mn->tx, 0, mn->tx + mn->tw - 1, bar_h - 2);
         }
-        rp->apen = (mn->flags & MF_DISABLED) ? GHOST : hi ? PEN_SHINE : PEN_TEXT;
+        rp->apen = (mn->flags & MF_DISABLED) ? GHOST : hi ? PEN_FILLTEXT : PEN_TEXT;
         aeth_move(rp, mn->tx + 8, (bar_h - f->height) / 2 + f->baseline);
         aeth_text(rp, mn->title, -1);
     }
@@ -192,8 +192,8 @@ static void draw_amiga_key(struct ARastPort *rp, struct AFont *f, int x, int y)
 static void draw_items(struct ARastPort *rp, struct AFont *f, struct mitem *items, int n, int bx, int by, int bw,
                        int bh, int hi, int menu_disabled)
 {
-    /* the box: white with a black frame and a shadow line */
-    rp->apen = PEN_SHINE;
+    /* the box: graphite with a dark frame and a shadow line */
+    rp->apen = PEN_BACKGROUND;
     aeth_rect_fill(rp, bx, by, bx + bw - 1, by + bh - 1);
     rp->apen = PEN_SHADOW;
     aeth_move(rp, bx, by); aeth_draw(rp, bx + bw - 1, by); aeth_draw(rp, bx + bw - 1, by + bh - 1);
@@ -218,7 +218,7 @@ static void draw_items(struct ARastPort *rp, struct AFont *f, struct mitem *item
             rp->apen = PEN_FILL;
             aeth_rect_fill(rp, bx + 2, y, bx + bw - 3, y + it->h - 1);
         }
-        uint32_t fg = dis ? GHOST : sel ? PEN_SHINE : PEN_TEXT;
+        uint32_t fg = dis ? GHOST : sel ? PEN_FILLTEXT : PEN_TEXT;
         int base = y + 1 + f->baseline;
         if (it->flags & MF_CHECKED)
         {

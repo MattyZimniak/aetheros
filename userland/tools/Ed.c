@@ -494,7 +494,7 @@ static void render(void)
     rp->font = font;
     rp->jam2 = 0;
     aeth_set_clip(rp, 0, 0, win->Width, win->Height);
-    rp->apen = PEN_SHINE;
+    rp->apen = PEN_RECESS;
     aeth_rect_fill(rp, 0, 0, win->Width - 1, win->Height - 1);
     int fw = font->width, fh = font->height;
     for (int r = 0; r < rows() + 1 && top + r < nl; r++)
@@ -526,7 +526,7 @@ static void render(void)
                     char one[8] = { 0 };
                     int n = next_char(s, i) - i;
                     memcpy(one, s + i, (size_t)(n < 7 ? n : 7));
-                    rp->apen = is_sel ? PEN_SHINE : PEN_TEXT;
+                    rp->apen = is_sel ? PEN_FILLTEXT : PEN_TEXT;
                     aeth_move(rp, x + (is_cur ? 1 : 0), y + font->baseline);
                     aeth_text(rp, one, -1);
                 }

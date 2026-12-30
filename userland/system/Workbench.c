@@ -240,7 +240,7 @@ static void draw_project(struct ARastPort *rp, int group, int x, int y)
     case FTG_MUSIC:
     {
         /* a sheet with a note */
-        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_SHINE);
+        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_PAPER);
         uint32_t c = group == FTG_MUSIC ? PEN_FILL : PEN_SHADOW;
         rp->apen = c;
         aeth_rect_fill(rp, x + 16, y + 22, x + 21, y + 27);
@@ -255,7 +255,7 @@ static void draw_project(struct ARastPort *rp, int group, int x, int y)
         box(rp, x + 6, y + 8, x + 41, y + 29, 0x222222);
         for (int k = 0; k < 6; k++)
         {
-            rp->apen = PEN_SHINE;
+            rp->apen = PEN_PAPER;
             aeth_rect_fill(rp, x + 8 + k * 6, y + 10, x + 10 + k * 6, y + 11);
             aeth_rect_fill(rp, x + 8 + k * 6, y + 26, x + 10 + k * 6, y + 27);
         }
@@ -273,10 +273,10 @@ static void draw_project(struct ARastPort *rp, int group, int x, int y)
         box(rp, x + 14, y + 4, x + 32, y + 14, 0xCCCCCC);
         rp->apen = 0x333333;
         aeth_rect_fill(rp, x + 26, y + 6, x + 29, y + 12);
-        box(rp, x + 12, y + 19, x + 35, y + 33, PEN_SHINE);
+        box(rp, x + 12, y + 19, x + 35, y + 33, PEN_PAPER);
         break;
     case FTG_FONT:
-        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_SHINE);
+        box(rp, x + 10, y + 3, x + 37, y + 33, PEN_PAPER);
         line(rp, x + 14, y + 28, x + 20, y + 10, PEN_SHADOW);
         line(rp, x + 20, y + 10, x + 26, y + 28, PEN_SHADOW);
         line(rp, x + 16, y + 22, x + 24, y + 22, PEN_SHADOW);
@@ -298,7 +298,7 @@ static void draw_project(struct ARastPort *rp, int group, int x, int y)
         break;
     case FTG_OTHER:
         /* binary: a blank sheet */
-        box(rp, x + 12, y + 3, x + 36, y + 33, PEN_SHINE);
+        box(rp, x + 12, y + 3, x + 36, y + 33, PEN_PAPER);
         line(rp, x + 16, y + 9, x + 32, y + 9, 0xAAAAAA);
         break;
     default:
@@ -318,7 +318,7 @@ static void draw_image(struct ARastPort *rp, int kind, int x, int y)
         box(rp, x + 4, y + 24, x + 43, y + 30, 0x666666);
         rp->apen = PEN_FILL;
         aeth_rect_fill(rp, x + 34, y + 26, x + 39, y + 28);
-        rp->apen = PEN_SHINE;
+        rp->apen = PEN_PAPER;
         aeth_move(rp, x + 8, y + 27); aeth_draw(rp, x + 28, y + 27);
         break;
     case I_RAM:
@@ -338,20 +338,20 @@ static void draw_image(struct ARastPort *rp, int kind, int x, int y)
         box(rp, x + 4, y + 6, x + 43, y + 32, PEN_BACKGROUND);
         aeth_bevel(rp, x + 5, y + 7, 38, 25, 0);
         box(rp, x + 9, y + 12, x + 38, y + 27, PEN_FILL);
-        box(rp, x + 19, y + 17, x + 28, y + 20, PEN_SHINE);
+        box(rp, x + 19, y + 17, x + 28, y + 20, PEN_PAPER);
         break;
     case I_TOOL:
         /* a program: a little window with a blue title bar */
-        box(rp, x + 6, y + 6, x + 41, y + 31, PEN_SHINE);
+        box(rp, x + 6, y + 6, x + 41, y + 31, PEN_PAPER);
         box(rp, x + 6, y + 6, x + 41, y + 12, PEN_FILL);
-        box(rp, x + 6, y + 6, x + 11, y + 12, PEN_SHINE);
+        box(rp, x + 6, y + 6, x + 11, y + 12, PEN_PAPER);
         rp->apen = PEN_SHADOW;
         aeth_move(rp, x + 11, y + 18); aeth_draw(rp, x + 16, y + 21); aeth_draw(rp, x + 11, y + 24);
         aeth_move(rp, x + 19, y + 25); aeth_draw(rp, x + 30, y + 25);
         break;
     default:
         /* a project: a sheet with a folded corner and lines */
-        rp->apen = PEN_SHINE;
+        rp->apen = PEN_PAPER;
         aeth_rect_fill(rp, x + 12, y + 3, x + 30, y + 33);
         aeth_rect_fill(rp, x + 30, y + 10, x + 36, y + 33);
         rp->apen = PEN_SHADOW;
@@ -644,7 +644,7 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
             snprintf(size, sizeof(size), "%lld", (long long)ic->size);
         rp->apen = ic->selected ? PEN_FILL : PEN_BACKGROUND;
         aeth_rect_fill(rp, 2, y, ww->w->Width - 3, y + row_h() - 1);
-        rp->apen = ic->selected ? PEN_SHINE : PEN_TEXT;
+        rp->apen = ic->selected ? PEN_FILLTEXT : PEN_TEXT;
         rp->jam2 = 0;
         /* columns from the right: date and time, protection, size; the name gets the rest */
         int W = ww->w->Width, base = y + 1 + font->baseline;
@@ -694,10 +694,10 @@ static void draw_icon(struct wbwin *ww, struct icon *ic)
     /* labels on the backdrop: white with a black shadow would be MagicWB; 3.x draws them plain */
     if (ic->selected)
     {
-        rp->apen = PEN_FILL;
+        rp->apen = PEN_LIGHT;                /* the label on the lamp's red */
         aeth_rect_fill(rp, tx - 2, ty, tx + tw + 1, ty + font->height);
     }
-    rp->apen = ic->selected ? PEN_SHINE : PEN_TEXT;
+    rp->apen = ic->selected ? PEN_FILLTEXT : PEN_TEXT;
     rp->jam2 = 0;
     aeth_move(rp, tx, ty + font->baseline);
     aeth_text(rp, label, -1);
@@ -711,21 +711,17 @@ static void redraw(struct wbwin *ww)
     int maxs = ww->content_h - ww->w->Height;
     if (ww->scroll > maxs) ww->scroll = maxs > 0 ? maxs : 0;
     if (ww->scroll < 0) ww->scroll = 0;
-    /* the desk light grey; drawers in the 3.2 pattern (a fine check of two blues, moving with the
-     * contents when scrolled) */
+    /* the desk warm black, drawers graphite */
     if (ww->backdrop)
     {
         rp->apen = PEN_DESKTOP;
         aeth_rect_fill(rp, 0, 0, ww->w->Width - 1, ww->w->Height - 1);
     }
     else
-        for (int y = 0; y < ww->w->Height; y++)
-        {
-            uint32_t *row = rp->pixels + (size_t)y * (size_t)rp->stride;
-            int odd = (y + ww->scroll) & 1;
-            for (int x = 0; x < ww->w->Width; x++)
-                row[x] = ((x + odd) & 1) ? PEN_LIGHT : PEN_BACKGROUND;
-        }
+    {
+        rp->apen = PEN_BACKGROUND;
+        aeth_rect_fill(rp, 0, 0, ww->w->Width - 1, ww->w->Height - 1);
+    }
     for (int i = 0; i < ww->n; i++)
     {
         int y = ww->icons[i].y - ww->scroll;
