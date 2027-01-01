@@ -51,7 +51,7 @@ static void sample_draw(AWidget *w, struct ARastPort *rp)
 }
 
 static const AWClass sample_class = { "sample", NULL, sizeof(Sample), sample_measure, NULL, sample_draw,
-                                      NULL, NULL, NULL, NULL, NULL };
+                                      NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 
 static void redraw_sample(AWidget *src, long v, void *user)
 {

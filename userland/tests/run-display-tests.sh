@@ -84,6 +84,10 @@ echo "apps: ok"
 "$B/tests/widget_test" "$T/shots/widget"
 echo "widget: ok"
 
+"$B/tests/reaction_test" "$T/shots/reaction" | grep -v ": ok$" || true
+"$B/tests/reaction_test" "$T/shots/reaction2" >/dev/null || { echo "reaction_test: BŁĄD"; exit 1; }
+echo "reaction: ok"
+
 # Linux programs through aether-wayland (when foot is there): a line typed with AltGr letters
 if command -v foot >/dev/null 2>&1; then
     rm -f "$T/wl-out"

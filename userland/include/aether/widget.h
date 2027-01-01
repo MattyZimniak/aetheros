@@ -66,6 +66,8 @@ typedef struct AWClass
     long (*get_value)(AWidget *w);
     void (*focus)(AWidget *w, int on);                       /* text fields */
     void (*destroy)(AWidget *w);
+    void (*set_text)(AWidget *w, const char *text);          /* for aw_set_text / aw_get_text */
+    const char *(*get_text)(AWidget *w);
 } AWClass;
 
 typedef void (*AWSignal)(AWidget *src, long value, void *user);
@@ -84,6 +86,7 @@ struct AWidget
     int       hstretch, vstretch;   /* takes free room across / down (0 = keeps its minimum) */
     int       minw, minh;       /* at least this big (aw_min_size) */
     int       disabled;
+    int       hidden;           /* not drawn and not reached (a page not shown) */
     int       focusable;
     int       id;
     char     *label;            /* aw_labeled: shown left of it by the group */
@@ -157,5 +160,7 @@ void     aw_add(AWidget *group, AWidget *child);
 void     aw_redraw(AWidget *w);                       /* draw one widget and show it */
 void     aw_changed(AWidget *w, long value);          /* signals, links, the event for the program */
 struct AFont *aw_font(void);
+int      aw_shown(AWidget *w);                        /* it and all its parents are not hidden */
+void     aw_relayout(AWWindow *w);                    /* lay the window out again and draw it */
 
 #endif

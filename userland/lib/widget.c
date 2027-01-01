@@ -92,6 +92,8 @@ static void arrange(AWidget *w)
 
 static void draw(AWidget *w, struct ARastPort *rp)
 {
+    if (w->hidden)
+        return;
     void (*f)(AWidget *, struct ARastPort *) = METHOD(w, draw);
     if (f)
         f(w, rp);
@@ -108,9 +110,17 @@ static struct ARastPort *rport(AWidget *w)
     return rp;
 }
 
+int aw_shown(AWidget *w)
+{
+    for (; w; w = w->parent)
+        if (w->hidden)
+            return 0;
+    return 1;
+}
+
 void aw_redraw(AWidget *w)
 {
-    if (!w->win || !w->win->win || w->w <= 0)
+    if (!w->win || !w->win->win || w->w <= 0 || !aw_shown(w))
         return;
     draw(w, rport(w));
     aeth_refresh_window(w->win->win, w->x, w->y, w->w, w->h);
@@ -411,7 +421,7 @@ static void group_destroy(AWidget *w)
 }
 
 static const AWClass group_class = { "group", NULL, sizeof(Group), group_measure, group_arrange, group_draw,
-                                     NULL, NULL, NULL, NULL, group_destroy };
+                                     NULL, NULL, NULL, NULL, group_destroy, NULL, NULL };
 
 static AWidget *group_v(int horizontal, int flags, va_list ap)
 {
@@ -458,7 +468,7 @@ AWidget *aw_group_title(AWidget *w, const char *title)
     return w;
 }
 
-static const AWClass space_class = { "space", NULL, sizeof(AWidget), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
+static const AWClass space_class = { "space", NULL, sizeof(AWidget), NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL };
 
 AWidget *aw_space(void)
 {
@@ -507,7 +517,7 @@ static int button_input(AWidget *w, const AWInput *in)
 static void text_destroy(AWidget *w) { free(((Button *)w)->text); }
 
 static const AWClass button_class = { "button", NULL, sizeof(Button), button_measure, NULL, button_draw,
-                                      button_input, NULL, NULL, NULL, text_destroy };
+                                      button_input, NULL, NULL, NULL, text_destroy, NULL, NULL };
 
 AWidget *aw_button(const char *text, int id)
 {
@@ -570,7 +580,7 @@ static void check_set(AWidget *w, long v) { ((Check *)w)->checked = v != 0; }
 static long check_get(AWidget *w) { return ((Check *)w)->checked; }
 
 static const AWClass check_class = { "checkbox", &button_class, sizeof(Check), check_measure, NULL, check_draw,
-                                     check_input, check_set, check_get, NULL, NULL };
+                                     check_input, check_set, check_get, NULL, NULL, NULL, NULL };
 
 AWidget *aw_checkbox(const char *text, int checked)
 {
@@ -638,7 +648,7 @@ static void chooser_set(AWidget *w, long v) { Chooser *c = (Chooser *)w; c->sel 
 static long chooser_get(AWidget *w) { return ((Chooser *)w)->sel; }
 
 static const AWClass chooser_class = { "chooser", &button_class, sizeof(Chooser), chooser_measure, NULL, chooser_draw,
-                                       chooser_input, chooser_set, chooser_get, NULL, NULL };
+                                       chooser_input, chooser_set, chooser_get, NULL, NULL, NULL, NULL };
 
 AWidget *aw_chooser(const char **labels, int n, int sel)
 {
@@ -883,7 +893,7 @@ static void string_destroy(AWidget *w)
 }
 
 static const AWClass string_class = { "string", NULL, sizeof(String), string_measure, NULL, string_draw,
-                                      string_input, string_set, string_get, string_focus, string_destroy };
+                                      string_input, string_set, string_get, string_focus, string_destroy, NULL, NULL };
 
 static AWidget *new_string(const char *text, int maxchars)
 {
@@ -920,6 +930,13 @@ AWidget *aw_integer(long min, long max, long value)
 
 void aw_set_text(AWidget *w, const char *text)
 {
+    void (*st)(AWidget *, const char *) = METHOD(w, set_text);
+    if (st)
+    {
+        st(w, text);
+        aw_redraw(w);
+        return;
+    }
     if (w->cls == &string_class)
     {
         String *s = (String *)w;
@@ -940,6 +957,9 @@ void aw_set_text(AWidget *w, const char *text)
 
 const char *aw_get_text(AWidget *w)
 {
+    const char *(*gt)(AWidget *) = METHOD(w, get_text);
+    if (gt)
+        return gt(w);
     if (w->cls == &string_class)
         return ((String *)w)->text;
     if (w->cls == &button_class || w->cls == &check_class || w->cls == &label_class || w->cls == &boxtext_class)
@@ -1044,7 +1064,7 @@ static void slider_set(AWidget *w, long v)
 static long slider_get(AWidget *w) { return ((Slider *)w)->value; }
 
 static const AWClass slider_class = { "slider", NULL, sizeof(Slider), slider_measure, NULL, slider_draw,
-                                      slider_input, slider_set, slider_get, NULL, NULL };
+                                      slider_input, slider_set, slider_get, NULL, NULL, NULL, NULL };
 
 AWidget *aw_slider(long min, long max, long value)
 {
@@ -1206,7 +1226,7 @@ static void list_set(AWidget *w, long v)
 static long list_get(AWidget *w) { return ((List *)w)->sel; }
 
 static const AWClass list_class = { "list", NULL, sizeof(List), list_measure, NULL, list_draw, list_input,
-                                    list_set, list_get, NULL, NULL };
+                                    list_set, list_get, NULL, NULL, NULL, NULL };
 
 AWidget *aw_list(const char **items, int n, int rows)
 {
@@ -1267,7 +1287,7 @@ static void radio_set(AWidget *w, long v) { Radio *r = (Radio *)w; r->sel = v >=
 static long radio_get(AWidget *w) { return ((Radio *)w)->sel; }
 
 static const AWClass radio_class = { "radio", NULL, sizeof(Radio), radio_measure, NULL, radio_draw, radio_input,
-                                     radio_set, radio_get, NULL, NULL };
+                                     radio_set, radio_get, NULL, NULL, NULL, NULL };
 
 AWidget *aw_radio(const char **labels, int n, int sel)
 {
@@ -1337,9 +1357,9 @@ static void boxtext_draw(AWidget *w, struct ARastPort *rp)
 }
 
 static const AWClass label_class = { "label", NULL, sizeof(Button), label_measure, NULL, label_draw, NULL,
-                                     NULL, NULL, NULL, text_destroy };
+                                     NULL, NULL, NULL, text_destroy, NULL, NULL };
 static const AWClass boxtext_class = { "text", NULL, sizeof(Button), boxtext_measure, NULL, boxtext_draw, NULL,
-                                       NULL, NULL, NULL, text_destroy };
+                                       NULL, NULL, NULL, text_destroy, NULL, NULL };
 
 AWidget *aw_label(const char *text)
 {
@@ -1363,7 +1383,7 @@ static AWidget *widget_at(AWidget *w, int x, int y)
     for (int i = w->nkids - 1; i >= 0; i--)
     {
         AWidget *k = w->kids[i];
-        if (inside(k, x, y))
+        if (!k->hidden && inside(k, x, y))
         {
             AWidget *deep = widget_at(k, x, y);
             if (deep)
@@ -1377,6 +1397,8 @@ static AWidget *widget_at(AWidget *w, int x, int y)
 
 static void focusables(AWidget *w, AWidget **out, int *n, int max)
 {
+    if (w->hidden)
+        return;
     if (w->focusable && !w->disabled && *n < max)
         out[(*n)++] = w;
     for (int i = 0; i < w->nkids; i++)
@@ -1387,6 +1409,8 @@ static void focusables(AWidget *w, AWidget **out, int *n, int max)
  * screen, so a test finds "Zapisz" by name */
 static void dump_one(FILE *f, AWWindow *win, AWidget *w)
 {
+    if (w->hidden)
+        return;
     const char *text = aw_get_text(w);
     int ox = win->wx + 4, oy = win->wy + aw_font()->height + 6;
     fprintf(f, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\n", w->cls->name, w->label ? w->label : "", text, w->id,
@@ -1418,6 +1442,12 @@ static void layout_window(AWWindow *win)
     r->h = win->win->Height - 2 * PAD;
     arrange(r);
     dump_layout(win);
+}
+
+void aw_relayout(AWWindow *win)
+{
+    layout_window(win);
+    aw_window_redraw(win);
 }
 
 void aw_window_redraw(AWWindow *win)
