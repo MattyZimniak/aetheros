@@ -204,10 +204,16 @@ cat > "$S/S/Shell-Startup" <<'EOS'
 Prompt "%N.%S> "
 EOS
 printf 'AetherOS %s\n' "$VERSION" > "$S/S/Version"
+# a Trashcan on each volume, as a disk formatted by Workbench has one (its icon: type WBGARBAGE)
+mkdir -p "$S/Trashcan"
+cp "$TOP"/userland/build/icons/def_trashcan.info "$S/Trashcan.info"
+WK="$W/work"
+mkdir -p "$WK/Trashcan"
+cp "$TOP"/userland/build/icons/def_trashcan.info "$WK/Trashcan.info"
 rm -f "$OUT/sys.img"
 mke2fs -q -t ext4 -L AETHEROS_SYS -d "$S" "$OUT/sys.img" "${SYS_MB}M"
 rm -f "$OUT/work.img"
-mke2fs -q -t ext4 -L AETHEROS_WORK "$OUT/work.img" "${WORK_MB}M"
+mke2fs -q -t ext4 -L AETHEROS_WORK -d "$WK" "$OUT/work.img" "${WORK_MB}M"
 
 # --- EFI
 rm -f "$OUT/esp.img"

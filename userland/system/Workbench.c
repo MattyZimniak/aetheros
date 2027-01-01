@@ -17,6 +17,7 @@
 #include <aether/intuition.h>
 
 #include <dirent.h>
+#include <ftw.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input-event-codes.h>
@@ -54,6 +55,10 @@ struct icon
     const struct aeth_iconimg *pic;   /* a picture from NAME.info (GlowIcons, classic, PNG) or an AppImage, else drawn */
     int32_t snap_x, snap_y;           /* the snapshot position from NAME.info, NO_ICON_POSITION when none */
     char deftool[256];                /* a project's default tool from NAME.info */
+    int trash;                        /* a Trashcan drawer (its icon's type WBGARBAGE) */
+    int leftout;                      /* on the Workbench by Leave Out: its line in the volume's .backdrop */
+    char bdline[300];
+    char vroot[AETHER_PATH_MAX];      /* ... and that volume's root */
 };
 
 struct wbwin
@@ -70,6 +75,7 @@ struct wbwin
     int    wd;                      /* inotify */
     int    cleaned;                 /* Clean Up: snapshot positions ignored until the next Snapshot */
     int    cw, ih;                  /* the grid: cell width, the tallest picture */
+    int    sort;                    /* the list view by: 0 name, 1 date, 2 size, 3 type */
 };
 
 static struct wbwin *wins[MAXWIN];
@@ -92,6 +98,7 @@ struct piccache
     struct aeth_iconimg img;
     int32_t sx, sy;
     char tool[256];
+    int type;                         /* the icon's do_Type (WBGARBAGE: a Trashcan) */
 };
 static struct piccache *pics;
 static int npics;
@@ -135,6 +142,7 @@ static struct piccache *picture_for(const char *path, const char *info, const st
             c->ok = aeth_icon_from_diskobject(&dob, 0, 0, &c->img) == 0;
             c->sx = dob.x;
             c->sy = dob.y;
+            c->type = dob.type;
             if (dob.default_tool)
                 snprintf(c->tool, sizeof(c->tool), "%s", dob.default_tool);
             aeth_diskobject_free(&dob);
@@ -189,7 +197,7 @@ static const struct aeth_iconimg *default_for(const struct icon *ic)
     {
     case I_DISK: return default_picture("disk");
     case I_RAM: return default_picture("ram");
-    case I_DRAWER: return default_picture("drawer");
+    case I_DRAWER: return default_picture(ic->trash ? "trashcan" : "drawer");
     case I_TOOL: return default_picture("tool");
     default: break;
     }
@@ -210,44 +218,57 @@ enum
     M_OPEN, M_EDIT, M_COPY, M_RENAME, M_INFO, M_DELETE,
     M_SHELL, M_PREFS,
     M_SNAPSHOT, M_UNSNAPSHOT, M_SNAP_WINDOW, M_SNAP_ALL,
+    M_BACKDROP, M_LASTMSG, M_RESIZEFIT, M_VIEW_DATE, M_VIEW_SIZE, M_VIEW_TYPE,
+    M_LEAVEOUT, M_PUTAWAY, M_FORMAT, M_EMPTYTRASH, M_RESETWB,
 };
 #define UD(x) ((void *)(intptr_t)(x))
 
 static const struct ANewMenu wbmenu[] = {
+    /* the menus of Workbench 3.2, in its order */
     { NM_TITLE, "Workbench", NULL, 0, 0, NULL },
+    { NM_ITEM, "Tło", "B", CHECKIT | MENUTOGGLE | CHECKED, 0, UD(M_BACKDROP) },
     { NM_ITEM, "Wykonaj polecenie…", "E", 0, 0, UD(M_EXEC) },
     { NM_ITEM, "Odśwież wszystko", NULL, 0, 0, UD(M_REDRAW) },
     { NM_ITEM, "Uaktualnij wszystko", NULL, 0, 0, UD(M_UPDATEALL) },
-    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
+    { NM_ITEM, "Ostatni komunikat", NULL, 0, 0, UD(M_LASTMSG) },
     { NM_ITEM, "O systemie…", "?", 0, 0, UD(M_ABOUT) },
-    { NM_ITEM, "Zakończ Workbench…", "Q", 0, 0, UD(M_QUIT) },
+    { NM_ITEM, "Zakończ…", "Q", 0, 0, UD(M_QUIT) },
     { NM_TITLE, "Okno", NULL, 0, 0, NULL },
     { NM_ITEM, "Nowa szuflada…", "N", 0, 0, UD(M_NEWDRAWER) },
     { NM_ITEM, "Otwórz nadrzędną", NULL, 0, 0, UD(M_PARENT) },
     { NM_ITEM, "Zamknij", "K", 0, 0, UD(M_CLOSE) },
     { NM_ITEM, "Uaktualnij", NULL, 0, 0, UD(M_UPDATE) },
-    { NM_ITEM, "Zaznacz wszystko", "A", 0, 0, UD(M_SELALL) },
+    { NM_ITEM, "Zaznacz zawartość", "A", 0, 0, UD(M_SELALL) },
     { NM_ITEM, "Uporządkuj", ".", 0, 0, UD(M_CLEANUP) },
+    { NM_ITEM, "Dopasuj rozmiar", NULL, 0, 0, UD(M_RESIZEFIT) },
     { NM_ITEM, "Zapamiętaj położenie", NULL, 0, 0, NULL },
     { NM_SUB, "Okno", NULL, 0, 0, UD(M_SNAP_WINDOW) },
     { NM_SUB, "Wszystko", NULL, 0, 0, UD(M_SNAP_ALL) },
     { NM_ITEM, "Pokaż", NULL, 0, 0, NULL },
     { NM_SUB, "Tylko ikony", NULL, CHECKIT, 2, UD(M_SHOW_ICONS) },
     { NM_SUB, "Wszystkie pliki", NULL, CHECKIT | CHECKED, 1, UD(M_SHOW_ALL) },
-    { NM_ITEM, "Widok", NULL, 0, 0, NULL },
-    { NM_SUB, "Ikony", NULL, CHECKIT | CHECKED, 2, UD(M_VIEW_ICON) },
-    { NM_SUB, "Nazwy", NULL, CHECKIT, 1, UD(M_VIEW_NAME) },
+    { NM_ITEM, "Widok według", NULL, 0, 0, NULL },
+    { NM_SUB, "Ikon", NULL, CHECKIT | CHECKED, 0x1E, UD(M_VIEW_ICON) },
+    { NM_SUB, "Nazwy", NULL, CHECKIT, 0x1D, UD(M_VIEW_NAME) },
+    { NM_SUB, "Daty", NULL, CHECKIT, 0x1B, UD(M_VIEW_DATE) },
+    { NM_SUB, "Rozmiaru", NULL, CHECKIT, 0x17, UD(M_VIEW_SIZE) },
+    { NM_SUB, "Typu", NULL, CHECKIT, 0x0F, UD(M_VIEW_TYPE) },
     { NM_TITLE, "Ikony", NULL, 0, 0, NULL },
     { NM_ITEM, "Otwórz", "O", 0, 0, UD(M_OPEN) },
-    { NM_ITEM, "Edytuj w Ed", NULL, 0, 0, UD(M_EDIT) },
     { NM_ITEM, "Kopiuj", "C", 0, 0, UD(M_COPY) },
     { NM_ITEM, "Zmień nazwę…", "R", 0, 0, UD(M_RENAME) },
     { NM_ITEM, "Informacje…", "I", 0, 0, UD(M_INFO) },
     { NM_ITEM, "Zapamiętaj położenie", "S", 0, 0, UD(M_SNAPSHOT) },
     { NM_ITEM, "Zapomnij położenie", "U", 0, 0, UD(M_UNSNAPSHOT) },
+    { NM_ITEM, "Zostaw na pulpicie", "L", 0, 0, UD(M_LEAVEOUT) },
+    { NM_ITEM, "Odłóż", "P", 0, 0, UD(M_PUTAWAY) },
     { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, "Usuń…", "D", 0, 0, UD(M_DELETE) },
+    { NM_ITEM, "Formatuj dysk…", NULL, NM_ITEMDISABLED, 0, UD(M_FORMAT) },
+    { NM_ITEM, "Opróżnij kosz", NULL, 0, 0, UD(M_EMPTYTRASH) },
     { NM_TITLE, "Narzędzia", NULL, 0, 0, NULL },
+    { NM_ITEM, "Resetuj Workbench", NULL, 0, 0, UD(M_RESETWB) },
+    { NM_ITEM, NM_BARLABEL, NULL, 0, 0, NULL },
     { NM_ITEM, "Nowy Shell", NULL, 0, 0, UD(M_SHELL) },
     { NM_ITEM, "Ustawienia (Prefs)", NULL, 0, 0, UD(M_PREFS) },
     { NM_END, NULL, NULL, 0, 0, NULL },
@@ -437,12 +458,23 @@ static void complement(struct ARastPort *rp, int x0, int y0, int x1, int y1)
 
 /* ------------------------------------------------------------------ contents */
 
+static int sort_by;                     /* for cmp_icons: the window's View By */
 static int cmp_icons(const void *a, const void *b)
 {
     const struct icon *x = a, *y = b;
     int dx = x->kind == I_DRAWER, dy = y->kind == I_DRAWER;
     if (dx != dy)
         return dy - dx;
+    if (sort_by == 1 && x->mtime != y->mtime)
+        return x->mtime > y->mtime ? -1 : 1;           /* newest first */
+    if (sort_by == 2 && x->size != y->size)
+        return x->size > y->size ? -1 : 1;             /* biggest first */
+    if (sort_by == 3)
+    {
+        int t = strcasecmp(x->ft.desc, y->ft.desc);
+        if (t)
+            return t;
+    }
     return strcasecmp(x->name, y->name);
 }
 
@@ -600,8 +632,125 @@ static int cmp_volumes(const void *a, const void *b)
 
 static int hidden(const char *n)
 {
-    return !strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "lost+found") ||
+    return !strcmp(n, ".") || !strcmp(n, "..") || !strcmp(n, "lost+found") || !strcmp(n, ".backdrop") ||
            (strlen(n) > 5 && !strcasecmp(n + strlen(n) - 5, ".info"));
+}
+
+/* ---- Leave Out: the volume's .backdrop, one line per icon left out on the Workbench (":Dir/Name") */
+static int sys_path(const char *apath, char *host, size_t len);
+
+/* the volume root and the .backdrop line of a file shown in a window */
+static int leftout_line(const struct wbwin *ww, const struct icon *ic, char *root, size_t rlen, char *line, size_t llen)
+{
+    const char *colon = strchr(ww->apath, ':');
+    if (!colon)
+        return -1;
+    char vol[300];
+    snprintf(vol, sizeof(vol), "%.*s:", (int)(colon - ww->apath), ww->apath);
+    if (sys_path(vol, root, rlen) < 0)
+        return -1;
+    const char *rest = colon + 1;
+    snprintf(line, llen, ":%s%s%s", rest, *rest ? "/" : "", ic->name);
+    return 0;
+}
+
+static int backdrop_has(const char *root, const char *line)
+{
+    char p[AETHER_PATH_MAX + 16], l[320];
+    snprintf(p, sizeof(p), "%s/.backdrop", root);
+    FILE *f = fopen(p, "r");
+    int found = 0;
+    while (f && !found && fgets(l, sizeof(l), f))
+    {
+        l[strcspn(l, "\r\n")] = 0;
+        found = !strcasecmp(l, line);
+    }
+    if (f)
+        fclose(f);
+    return found;
+}
+
+/* add (put = 0) or remove (put = 1) a line */
+static int backdrop_edit(const char *root, const char *line, int put)
+{
+    char p[AETHER_PATH_MAX + 16], tmp[AETHER_PATH_MAX + 32], l[320];
+    snprintf(p, sizeof(p), "%s/.backdrop", root);
+    snprintf(tmp, sizeof(tmp), "%s/.backdrop.new", root);
+    FILE *in = fopen(p, "r"), *out = fopen(tmp, "w");
+    if (!out)
+    {
+        if (in)
+            fclose(in);
+        return -1;
+    }
+    while (in && fgets(l, sizeof(l), in))
+    {
+        l[strcspn(l, "\r\n")] = 0;
+        if (l[0] && strcasecmp(l, line))
+            fprintf(out, "%s\n", l);
+    }
+    if (!put)
+        fprintf(out, "%s\n", line);
+    if (in)
+        fclose(in);
+    int rc = fclose(out) == 0 && rename(tmp, p) == 0 ? 0 : -1;
+    if (rc)
+        unlink(tmp);
+    return rc;
+}
+
+static const struct aeth_iconimg *default_for(const struct icon *ic);
+static struct piccache *picture_for(const char *path, const char *info, const struct stat *st, int appimage);
+
+/* on the Workbench: the icons left out on each volume */
+static void add_leftouts(struct wbwin *ww)
+{
+    int nvol = ww->n;
+    for (int v = 0; v < nvol; v++)
+    {
+        char root[AETHER_PATH_MAX], p[AETHER_PATH_MAX + 16], l[320];
+        snprintf(root, sizeof(root), "%s", ww->icons[v].host);
+        snprintf(p, sizeof(p), "%s/.backdrop", root);
+        FILE *f = fopen(p, "r");
+        while (f && fgets(l, sizeof(l), f))
+        {
+            l[strcspn(l, "\r\n")] = 0;
+            if (l[0] != ':' || strstr(l, ".."))
+                continue;
+            char host[AETHER_PATH_MAX];
+            snprintf(host, sizeof(host), "%s/%s", root, l + 1);
+            struct stat st;
+            if (stat(host, &st) < 0)
+                continue;
+            struct aeth_filetype ft;
+            aeth_filetype(host, &ft);
+            int appimage = !strcmp(ft.name, "appimage");
+            int kind = S_ISDIR(st.st_mode) ? I_DRAWER : appimage || ((st.st_mode & 0111) && ft.group == FTG_PROGRAM) ? I_TOOL : I_PROJECT;
+            const char *base = strrchr(l, '/') ? strrchr(l, '/') + 1 : l + 1;
+            if (add_icon(ww, base, host, kind) < 0)
+                continue;
+            struct icon *ic = &ww->icons[ww->n - 1];
+            ic->ft = ft;
+            ic->leftout = 1;
+            snprintf(ic->bdline, sizeof(ic->bdline), "%s", l);
+            snprintf(ic->vroot, sizeof(ic->vroot), "%s", root);
+            char info[AETHER_PATH_MAX + 8];
+            snprintf(info, sizeof(info), "%s.info", host);
+            struct piccache *pc = picture_for(host, info, &st, appimage);
+            if (pc)
+            {
+                ic->pic = pc->ok ? &pc->img : NULL;
+                ic->trash = pc->type == WBGARBAGE;
+                ic->snap_x = pc->sx;
+                ic->snap_y = pc->sy;
+                snprintf(ic->deftool, sizeof(ic->deftool), "%s", pc->tool);
+            }
+            if (!ic->pic)
+                ic->pic = default_for(ic);
+        }
+        if (f)
+            fclose(f);
+    }
 }
 
 static void scan(struct wbwin *ww)
@@ -622,15 +771,32 @@ static void scan(struct wbwin *ww)
     {
         aeth_devices(add_volume, ww);
         qsort(ww->icons, (size_t)ww->n, sizeof(struct icon), cmp_volumes);
+        add_leftouts(ww);
     }
     else
     {
+        char vroot[AETHER_PATH_MAX], vol[300];
+        const char *colon = strchr(ww->apath, ':'), *vrest = colon ? colon + 1 : "";
+        int vroot_ok = 0;
+        if (colon)
+        {
+            snprintf(vol, sizeof(vol), "%.*s:", (int)(colon - ww->apath), ww->apath);
+            vroot_ok = sys_path(vol, vroot, sizeof(vroot)) == 0;
+        }
         DIR *d = opendir(ww->host);
         struct dirent *e;
         while (d && (e = readdir(d)))
         {
             if (hidden(e->d_name) || (!ww->show_all && e->d_name[0] == '.'))
                 continue;
+            if (vroot_ok)
+            {
+                /* left out on the Workbench: not shown here */
+                char l[320];
+                snprintf(l, sizeof(l), ":%s%s%s", vrest, *vrest ? "/" : "", e->d_name);
+                if (backdrop_has(vroot, l))
+                    continue;
+            }
             char p[AETHER_PATH_MAX];
             snprintf(p, sizeof(p), "%s/%s", ww->host, e->d_name);
             struct stat st;
@@ -661,12 +827,14 @@ static void scan(struct wbwin *ww)
                 ni->snap_x = pc->sx;
                 ni->snap_y = pc->sy;
                 snprintf(ni->deftool, sizeof(ni->deftool), "%s", pc->tool);
+                ni->trash = pc->type == WBGARBAGE && kind == I_DRAWER;
             }
             if (!ni->pic)
                 ni->pic = default_for(ni);
         }
         if (d)
             closedir(d);
+        sort_by = ww->by_name ? ww->sort : 0;
         qsort(ww->icons, (size_t)ww->n, sizeof(struct icon), cmp_icons);
     }
     for (int i = 0; i < ww->n; i++)
@@ -679,6 +847,11 @@ static void scan(struct wbwin *ww)
     last_icon = NULL;
     layout(ww);
 }
+
+static int root_windowed;          /* Backdrop off: the Workbench in a window */
+
+/* the lasso: a rectangle dragged over empty space selects the icons it touches (content coordinates) */
+static struct { int active; struct wbwin *ww; int x0, y0, x1, y1; } lasso;
 
 /* ------------------------------------------------------------------ drawing */
 
@@ -810,8 +983,27 @@ static void redraw(struct wbwin *ww)
             ic->x = x + ww->scroll_x;
         }
     }
+    if (lasso.active && lasso.ww == ww)
+    {
+        /* dashed, in the safelight */
+        int x0 = (lasso.x0 < lasso.x1 ? lasso.x0 : lasso.x1) - ww->scroll_x, x1 = (lasso.x0 < lasso.x1 ? lasso.x1 : lasso.x0) - ww->scroll_x;
+        int y0 = (lasso.y0 < lasso.y1 ? lasso.y0 : lasso.y1) - ww->scroll, y1 = (lasso.y0 < lasso.y1 ? lasso.y1 : lasso.y0) - ww->scroll;
+        rp->apen = PEN_FILL;
+        for (int x = x0; x <= x1; x++)
+            if (((x - x0) / 3) % 2 == 0)
+            {
+                aeth_write_pixel(rp, x, y0);
+                aeth_write_pixel(rp, x, y1);
+            }
+        for (int y = y0; y <= y1; y++)
+            if (((y - y0) / 3) % 2 == 0)
+            {
+                aeth_write_pixel(rp, x0, y);
+                aeth_write_pixel(rp, x1, y);
+            }
+    }
     /* the border scrollers: how much there is and which part shows */
-    if (!ww->backdrop)
+    if (!ww->backdrop || root_windowed)
     {
         aeth_set_scroller(ww->w, 0, ww->content_h, ww->w->Height, ww->scroll);
         aeth_set_scroller(ww->w, 1, ww->by_name ? ww->w->Width : ww->content_w, ww->w->Width, ww->scroll_x);
@@ -1370,6 +1562,56 @@ static void about(void)
     ag_easy_request("O systemie", msg, "OK");
 }
 
+/* a file or a drawer with all it holds, removed; with its icon (NAME.info), as Workbench's Delete */
+static int rm_one(const char *p, const struct stat *st, int flag, struct FTW *f)
+{
+    (void)st; (void)f;
+    return flag == FTW_DP ? rmdir(p) : unlink(p);
+}
+static int remove_tree(const char *host, int with_icon)
+{
+    int rc = nftw(host, rm_one, 16, FTW_DEPTH | FTW_PHYS);
+    if (with_icon)
+    {
+        char info[AETHER_PATH_MAX + 8];
+        snprintf(info, sizeof(info), "%s.info", host);
+        unlink(info);
+    }
+    return rc;
+}
+
+/* Last Message: what Workbench last had to say */
+static char last_msg[300];
+static void last_message(const char *text)
+{
+    snprintf(last_msg, sizeof(last_msg), "%s", text);
+    ag_easy_request("Workbench", text, "OK");
+}
+
+/* Backdrop: the Workbench on the whole screen behind everything, or in a window of its own */
+static void toggle_backdrop(void)
+{
+    struct wbwin *bd = wins[0];
+    int bar = font->height + 4;
+    uint32_t idcmp = IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_MENUPICK | IDCMP_RAWKEY | IDCMP_VANILLAKEY | IDCMP_NEWSIZE |
+                     IDCMP_IDCMPUPDATE;
+    struct AWindow *nw = root_windowed
+        ? aeth_open_window(0, bar, sw, sh - bar, "", WFLG_BACKDROP | WFLG_BORDERLESS | WFLG_ACTIVATE, idcmp)
+        : aeth_open_window(40, bar + 20, sw * 2 / 3, (sh - bar) * 2 / 3, "Workbench",
+                           (WFLG_STANDARD & ~WFLG_CLOSEGADGET) | WFLG_VSCROLL | WFLG_HSCROLL | WFLG_ACTIVATE, idcmp);
+    if (!nw)
+        return;
+    aeth_close_window(bd->w);
+    bd->w = nw;
+    root_windowed = !root_windowed;
+    aeth_set_menu(nw, wbmenu);
+    /* the check mark follows: on when it is the backdrop */
+    aeth_menu_flags(nw, FULLMENUNUM(0, 0, NOSUB), CHECKIT | MENUTOGGLE | (root_windowed ? 0 : CHECKED));
+    layout(bd);
+    redraw(bd);
+    screen_title();
+}
+
 static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
 {
     struct wbwin *sw_ = NULL;
@@ -1468,10 +1710,116 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
             break;
         case M_VIEW_ICON:
         case M_VIEW_NAME:
-            ww->by_name = what == M_VIEW_NAME;
-            ww->scroll = 0;
-            layout(ww);
+        case M_VIEW_DATE:
+        case M_VIEW_SIZE:
+        case M_VIEW_TYPE:
+            /* icons, or a list by name, date, size or type */
+            ww->by_name = what != M_VIEW_ICON;
+            ww->sort = what == M_VIEW_DATE ? 1 : what == M_VIEW_SIZE ? 2 : what == M_VIEW_TYPE ? 3 : 0;
+            ww->scroll = ww->scroll_x = 0;
+            scan(ww);
             redraw(ww);
+            break;
+        case M_RESIZEFIT:
+            /* the window just big enough for its icons (within the screen) */
+            if (!ww->backdrop && ww->n)
+            {
+                int cw = ww->content_w, ch = ww->content_h;
+                if (ww->by_name)
+                {
+                    cw = ww->w->Width;
+                    ch = ww->n * (font->height + 2) + 8;
+                }
+                if (cw > sw - 60) cw = sw - 60;
+                if (ch > sh - 80) ch = sh - 80;
+                if (cw < 160) cw = 160;
+                if (ch < 60) ch = 60;
+                aeth_size_window(ww->w, cw, ch);
+            }
+            break;
+        case M_LEAVEOUT:
+        {
+            /* the selected icons onto the Workbench (the volume's .backdrop) */
+            struct wbwin *t = NULL;
+            first_selected(&t);
+            if (!t || t->backdrop)
+                break;
+            for (int k = 0; k < t->n; k++)
+            {
+                char root[AETHER_PATH_MAX], line[320];
+                if (t->icons[k].selected && leftout_line(t, &t->icons[k], root, sizeof(root), line, sizeof(line)) == 0)
+                    backdrop_edit(root, line, 0);
+            }
+            scan(t);
+            redraw(t);
+            scan(wins[0]);
+            redraw(wins[0]);
+            break;
+        }
+        case M_PUTAWAY:
+        {
+            /* back into their drawers */
+            struct wbwin *bd = wins[0];
+            int any = 0;
+            for (int k = 0; k < bd->n; k++)
+                if (bd->icons[k].selected && bd->icons[k].leftout)
+                {
+                    backdrop_edit(bd->icons[k].vroot, bd->icons[k].bdline, 1);
+                    any = 1;
+                }
+            if (any)
+            {
+                for (int i = 0; i < MAXWIN; i++)
+                    if (wins[i])
+                    {
+                        scan(wins[i]);
+                        redraw(wins[i]);
+                    }
+            }
+            break;
+        }
+        case M_EMPTYTRASH:
+            /* the selected Trashcan: its contents deleted, after asking */
+            if ((ic = first_selected(&sw_)) && ic->trash)
+            {
+                if (ag_easy_request("Opróżnij kosz", "Usunąć całą zawartość kosza?\nTego nie można cofnąć.", "Opróżnij|Anuluj") == 1)
+                {
+                    DIR *d = opendir(ic->host);
+                    struct dirent *e;
+                    int failed = 0;
+                    while (d && (e = readdir(d)))
+                    {
+                        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+                            continue;
+                        char p[AETHER_PATH_MAX];
+                        snprintf(p, sizeof(p), "%s/%s", ic->host, e->d_name);
+                        failed += remove_tree(p, 0) != 0;
+                    }
+                    if (d)
+                        closedir(d);
+                    if (failed)
+                        last_message("Nie wszystko z kosza dało się usunąć.");
+                }
+            }
+            else
+                last_message("Opróżnij kosz: najpierw zaznacz kosz.");
+            break;
+        case M_BACKDROP:
+            toggle_backdrop();
+            return 0;               /* the window was opened again: its menu codes are new */
+        case M_LASTMSG:
+            ag_easy_request("Workbench", last_msg[0] ? last_msg : "Brak komunikatów.", "OK");
+            break;
+        case M_RESETWB:
+            /* all drawer windows closed, the Workbench read again */
+            for (int i = 1; i < MAXWIN; i++)
+                if (wins[i])
+                    close_drawer(wins[i]);
+            scan(wins[0]);
+            redraw(wins[0]);
+            screen_title();
+            break;
+        case M_FORMAT:
             break;
         case M_OPEN:
             if ((ic = first_selected(&sw_)))
@@ -1590,14 +1938,14 @@ static int menu(struct wbwin *ww, uint32_t code, uint16_t flags)
                     snprintf(msg, sizeof(msg), "Usunąć zaznaczone obiekty (%d)?\nTego nie można cofnąć.", count);
                 if (ag_easy_request("Usuń", msg, "Usuń|Anuluj") == 1)
                 {
-                    char del[AETHER_PATH_MAX];
-                    if (sys_path("C:Delete", del, sizeof(del)) == 0)
-                        for (int k = 0; k < sw_->n; k++)
-                            if (sw_->icons[k].selected)
-                            {
-                                char *argv[] = { del, sw_->icons[k].host, "ALL", "QUIET", NULL };
-                                run_c(sw_->host, argv);
-                            }
+                    int failed = 0;
+                    for (int k = 0; k < sw_->n; k++)
+                        if (sw_->icons[k].selected)
+                            failed += remove_tree(sw_->icons[k].host, 1) != 0;
+                    if (failed)
+                        last_message("Nie wszystko dało się usunąć.");
+                    scan(sw_);
+                    redraw(sw_);
                 }
             }
             break;
@@ -1827,6 +2175,21 @@ static int handle(struct AIntuiMessage *m)
             if (drag.active)
                 drop(m);
             drag.pending = 0;
+            if (lasso.active && lasso.ww == ww)
+            {
+                /* the icons the rectangle touches (their picture or their name) */
+                int x0 = lasso.x0 < lasso.x1 ? lasso.x0 : lasso.x1, x1 = lasso.x0 < lasso.x1 ? lasso.x1 : lasso.x0;
+                int y0 = lasso.y0 < lasso.y1 ? lasso.y0 : lasso.y1, y1 = lasso.y0 < lasso.y1 ? lasso.y1 : lasso.y0;
+                for (int k = 0; k < ww->n; k++)
+                {
+                    struct icon *t = &ww->icons[k];
+                    int ix = t->x + (cell_w(ww) - icon_w(t)) / 2, iy = t->y;
+                    if (ix <= x1 && ix + icon_w(t) >= x0 && iy <= y1 && iy + cell_h(ww) - 4 >= y0)
+                        t->selected = 1;
+                }
+                lasso.active = 0;
+                redraw(ww);
+            }
             break;
         }
         if (m->Code == SELECTDOWN)
@@ -1854,12 +2217,28 @@ static int handle(struct AIntuiMessage *m)
                 drag.offy = m->MouseY + ww->scroll - ic->y;
                 drag.pending = !ww->by_name;
             }
+            else if (!ww->by_name)
+            {
+                /* empty space: a lasso starts */
+                lasso.active = 1;
+                lasso.ww = ww;
+                lasso.x0 = lasso.x1 = m->MouseX + ww->scroll_x;
+                lasso.y0 = lasso.y1 = m->MouseY + ww->scroll;
+                redraw(ww);
+            }
             last_icon = ic;
             last_s = m->Seconds;
             last_m = m->Micros;
         }
         break;
     case IDCMP_MOUSEMOVE:
+        if (lasso.active && lasso.ww == ww)
+        {
+            lasso.x1 = m->MouseX + ww->scroll_x;
+            lasso.y1 = m->MouseY + ww->scroll;
+            redraw(ww);
+            break;
+        }
         if (drag.pending && !drag.active &&
             (abs(m->ScreenX - drag.sx) > 4 || abs(m->ScreenY - drag.sy) > 4))
         {
