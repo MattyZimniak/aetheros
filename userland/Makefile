@@ -12,7 +12,7 @@ LDFLAGS ?=
 # libaether's graphics: FreeType renders, HarfBuzz shapes
 FONTPKG := freetype2 harfbuzz
 FONTCFLAGS := $(shell pkg-config --cflags $(FONTPKG))
-GFXLIBS := $(shell pkg-config --libs $(FONTPKG)) -lz -lzstd -llzma
+GFXLIBS := $(shell pkg-config --libs $(FONTPKG)) -lz -lzstd -llzma -lm
 
 BUILD   := build
 LIBSRC  := $(wildcard lib/*.c)

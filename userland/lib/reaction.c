@@ -1319,3 +1319,630 @@ AWidget *aw_led(int digits, long value)
     return &l->base;
 }
 
+
+/* ------------------------------------------------------------------ listbrowser.gadget */
+
+typedef struct { char **cells; int level, flags, sel; } LBRow;
+
+typedef struct
+{
+    AWidget base;
+    int     ncols, nrows, cap, rows;      /* rows: how many it asks room for */
+    char  **titles;
+    int    *weight, *cflags;
+    LBRow  *row;
+    int    *vis, nvis;                     /* the rows shown (closed parents hide their children) */
+    int     top, sel, multi, drag, off;
+    int     sortcol, sortdesc;
+    uint32_t ls, lm;
+    int     anchor, tree;             /* tree: some row has children or depth */
+} LB;
+
+#define LB_SB   16
+#define LB_IND  14
+
+static int lb_rh(void) { return aw_font()->height + 2; }
+static int lb_th(LB *l) { return l->titles ? std_h() : 0; }
+static int lb_rows(LB *l) { int r = (l->base.h - 4 - lb_th(l)) / lb_rh(); return r > 0 ? r : 1; }
+
+static void lb_visible(LB *l)
+{
+    free(l->vis);
+    l->vis = malloc((size_t)(l->nrows + 1) * sizeof(int));
+    l->nvis = 0;
+    l->tree = 0;
+    for (int i = 0; i < l->nrows; i++)
+        if (l->row[i].level > 0 || (l->row[i].flags & AW_LB_PARENT))
+            l->tree = 1;
+    int hide_below = -1;            /* the level under which rows are hidden */
+    for (int i = 0; i < l->nrows; i++)
+    {
+        LBRow *r = &l->row[i];
+        if (hide_below >= 0 && r->level > hide_below)
+            continue;
+        hide_below = -1;
+        l->vis[l->nvis++] = i;
+        if ((r->flags & AW_LB_PARENT) && !(r->flags & AW_LB_OPEN))
+            hide_below = r->level;
+    }
+}
+
+static void lb_clamp(LB *l)
+{
+    int maxtop = l->nvis - lb_rows(l);
+    if (l->top > maxtop) l->top = maxtop;
+    if (l->top < 0) l->top = 0;
+}
+
+static void lb_measure(AWidget *w, int *mw, int *mh)
+{
+    LB *l = (LB *)w;
+    *mw = 0;
+    for (int c = 0; c < l->ncols; c++)
+        *mw += 60;
+    if (*mw < 160) *mw = 160;
+    *mw += LB_SB;
+    *mh = l->rows * lb_rh() + 4 + lb_th(l);
+}
+
+/* the columns' left edges, over the width without the scroller */
+static void lb_cols(LB *l, int *x, int *cw)
+{
+    int tw = 0, lw = l->base.w - LB_SB - 4, pos = l->base.x + 2;
+    for (int c = 0; c < l->ncols; c++)
+        tw += l->weight[c];
+    for (int c = 0; c < l->ncols; c++)
+    {
+        x[c] = pos;
+        cw[c] = c == l->ncols - 1 ? l->base.x + 2 + lw - pos : lw * l->weight[c] / (tw ? tw : 1);
+        pos += cw[c];
+    }
+}
+
+static void lb_knob(LB *l, int *ky, int *kh)
+{
+    AWidget *w = &l->base;
+    int rows = lb_rows(l), area = w->h - 4 - 2 * LB_SB;
+    int n = l->nvis > rows ? l->nvis : rows;
+    *kh = n ? area * rows / n : area;
+    if (*kh < 10) *kh = 10;
+    if (*kh > area) *kh = area;
+    int maxtop = l->nvis - rows;
+    *ky = w->y + 2 + (maxtop > 0 ? (area - *kh) * l->top / maxtop : 0);
+}
+
+static void lb_draw(AWidget *w, struct ARastPort *rp)
+{
+    LB *l = (LB *)w;
+    int lw = w->w - LB_SB, rh = lb_rh(), rows = lb_rows(l), th = lb_th(l);
+    int cx[64], cw[64];
+    lb_cols(l, cx, cw);
+    recess_box(rp, w->x, w->y, lw, w->h);
+    int sx0 = rp->cx0, sx1 = rp->cx1, sy0 = rp->cy0, sy1 = rp->cy1;
+    /* the title bar: one button a column, the sorted one with its arrow */
+    for (int c = 0; l->titles && c < l->ncols; c++)
+    {
+        button_box(rp, cx[c], w->y + 2, cw[c], th, 0);
+        rp->cx0 = cx[c] + 2; rp->cx1 = cx[c] + cw[c] - 2;
+        uint32_t tc = c == l->sortcol ? PEN_FILLTEXT : PEN_DIM;
+        if (l->cflags[c] & AW_LB_RIGHT)
+            text_at(rp, cx[c] + cw[c] - 6 - text_w(l->titles[c]) - (c == l->sortcol ? 12 : 0), w->y + 2, th, l->titles[c], tc);
+        else
+            text_at(rp, cx[c] + 6, w->y + 2, th, l->titles[c], tc);
+        if (c == l->sortcol)
+            arrow(rp, cx[c] + cw[c] - 10, w->y + 2 + th / 2, l->sortdesc ? AW_GLYPH_DOWN : AW_GLYPH_UP, 4, PEN_FILL);
+        rp->cx0 = sx0; rp->cx1 = sx1;
+    }
+    int y0 = w->y + 2 + th;
+    if (rp->cy0 < y0) rp->cy0 = y0;
+    if (rp->cy1 > w->y + w->h - 2) rp->cy1 = w->y + w->h - 2;
+    for (int r = 0; r < rows && l->top + r < l->nvis; r++)
+    {
+        int i = l->vis[l->top + r], y = y0 + r * rh;
+        LBRow *row = &l->row[i];
+        int sel = l->multi ? row->sel : i == l->sel;
+        int dis = w->disabled || (row->flags & AW_LB_DISABLED);
+        if (sel)
+            fill(rp, w->x + 2, y, w->x + lw - 3, y + rh - 1, dis ? PEN_GHOST : PEN_FILL);
+        uint32_t tc = dis ? PEN_GHOST : sel ? PEN_FILLTEXT : (row->flags & AW_LB_EMPH) ? PEN_FILLTEXT : PEN_TEXT;
+        for (int c = 0; c < l->ncols; c++)
+        {
+            int x = cx[c] + 4;
+            if (c == 0)
+            {
+                x += row->level * LB_IND;
+                if (row->flags & AW_LB_PARENT)
+                    arrow(rp, x + 4, y + rh / 2, (row->flags & AW_LB_OPEN) ? AW_GLYPH_DOWN : AW_GLYPH_RIGHT, 4,
+                          sel ? PEN_FILLTEXT : PEN_DIM);
+                if (l->tree)
+                    x += LB_IND;
+                if (row->flags & AW_LB_CHECK)
+                {
+                    int b = rh - 4;
+                    fill(rp, x, y + 2, x + b - 1, y + 2 + b - 1, PEN_RECESS);
+                    aeth_bevel(rp, x, y + 2, b, b, 1);
+                    if (row->flags & AW_LB_CHECKED)
+                        draw_glyph(rp, AW_GLYPH_CHECK, x, y + 2, b, b, dis ? PEN_GHOST : PEN_FILLTEXT);
+                    x += b + 4;
+                }
+            }
+            rp->cx0 = cx[c] > sx0 ? cx[c] : sx0;
+            rp->cx1 = cx[c] + cw[c] - 2 < sx1 ? cx[c] + cw[c] - 2 : sx1;
+            const char *t = row->cells[c] ? row->cells[c] : "";
+            if (l->cflags[c] & AW_LB_RIGHT)
+                x = cx[c] + cw[c] - 6 - text_w(t);
+            text_at(rp, x, y, rh, t, tc);
+            rp->cx0 = sx0; rp->cx1 = sx1;
+        }
+    }
+    rp->cy0 = sy0; rp->cy1 = sy1;
+    /* the scroller */
+    int sx = w->x + lw, ay1 = w->y + w->h - 2 * LB_SB;
+    fill(rp, sx, w->y, sx + LB_SB - 1, ay1 - 1, PEN_RECESS);
+    aeth_bevel(rp, sx, w->y, LB_SB, ay1 - w->y, 1);
+    int ky, kh;
+    lb_knob(l, &ky, &kh);
+    fill(rp, sx + 2, ky, sx + LB_SB - 3, ky + kh - 1, l->drag ? PEN_FILL : PEN_BUTTON);
+    aeth_bevel(rp, sx + 2, ky, LB_SB - 4, kh, 0);
+    for (int a = 0; a < 2; a++)
+    {
+        int ay = ay1 + a * LB_SB;
+        button_box(rp, sx, ay, LB_SB, LB_SB, 0);
+        arrow(rp, sx + LB_SB / 2, ay + LB_SB / 2, a ? AW_GLYPH_DOWN : AW_GLYPH_UP, 4, tcol(w));
+    }
+}
+
+static int lb_cmp_col, lb_cmp_desc;
+static LB *lb_cmp_l;
+
+static int lb_numeric(const char *s, double *v)
+{
+    char *e;
+    if (!s || !*s)
+        return 0;
+    *v = strtod(s, &e);
+    return *e == 0;
+}
+
+static int lb_cmp(const void *a, const void *b)
+{
+    const int *ia = a, *ib = b;
+    const char *x = lb_cmp_l->row[*ia].cells[lb_cmp_col], *y = lb_cmp_l->row[*ib].cells[lb_cmp_col];
+    double dx, dy;
+    int r, ex = !x || !*x, ey = !y || !*y;
+    if (ex || ey)
+        r = ey - ex;            /* empty cells first */
+    else if (lb_numeric(x, &dx) && lb_numeric(y, &dy))
+        r = dx < dy ? -1 : dx > dy;
+    else
+        r = strcasecmp(x ? x : "", y ? y : "");
+    if (!r)
+        r = *ia - *ib;          /* stable */
+    return lb_cmp_desc ? -r : r;
+}
+
+void aw_lb_sort(AWidget *w, int col, int desc)
+{
+    LB *l = (LB *)w;
+    if (col < 0 || col >= l->ncols || !l->nrows)
+        return;
+    /* the top-level rows, each carrying its children */
+    int *heads = malloc((size_t)l->nrows * sizeof(int)), nh = 0;
+    for (int i = 0; i < l->nrows; i++)
+        if (l->row[i].level == 0)
+            heads[nh++] = i;
+    lb_cmp_l = l; lb_cmp_col = col; lb_cmp_desc = desc;
+    qsort(heads, (size_t)nh, sizeof(int), lb_cmp);
+    LBRow *nr = malloc((size_t)l->cap * sizeof(LBRow));
+    int n = 0, selrow = l->sel;
+    l->sel = -1;
+    for (int h = 0; h < nh; h++)
+    {
+        int i = heads[h];
+        do
+        {
+            if (i == selrow) l->sel = n;
+            nr[n++] = l->row[i++];
+        } while (i < l->nrows && l->row[i].level > 0);
+    }
+    free(l->row);
+    l->row = nr;
+    free(heads);
+    l->sortcol = col;
+    l->sortdesc = desc;
+    lb_visible(l);
+    lb_clamp(l);
+    aw_redraw(w);
+}
+
+static void lb_scroll(LB *l, int by)
+{
+    l->top += by;
+    lb_clamp(l);
+}
+
+static int lb_input(AWidget *w, const AWInput *in)
+{
+    LB *l = (LB *)w;
+    int lw = w->w - LB_SB, th = lb_th(l);
+    if (in->type == AWE_WHEEL)
+    {
+        lb_scroll(l, (int)in->code * 3);
+        aw_redraw(w);
+        return 1;
+    }
+    if (in->type == AWE_MOVE && l->drag)
+    {
+        int area = w->h - 4 - 2 * LB_SB, ky, kh;
+        lb_knob(l, &ky, &kh);
+        int maxtop = l->nvis - lb_rows(l), pos = in->y - l->off - (w->y + 2);
+        if (maxtop > 0 && area > kh)
+        {
+            l->top = (pos * maxtop + (area - kh) / 2) / (area - kh);
+            lb_clamp(l);
+            aw_redraw(w);
+        }
+        return 1;
+    }
+    if (in->type == AWE_UP)
+    {
+        if (l->drag)
+        {
+            l->drag = 0;
+            aw_redraw(w);
+        }
+        return 1;
+    }
+    if (in->type != AWE_DOWN)
+        return 0;
+    if (in->x >= w->x + lw)
+    {
+        int ay1 = w->y + w->h - 2 * LB_SB;
+        if (in->y >= ay1)
+            lb_scroll(l, in->y < ay1 + LB_SB ? -1 : 1);
+        else
+        {
+            int ky, kh;
+            lb_knob(l, &ky, &kh);
+            if (in->y >= ky && in->y < ky + kh)
+                l->drag = 1, l->off = in->y - ky;
+            else
+                lb_scroll(l, in->y < ky ? -lb_rows(l) : lb_rows(l));
+        }
+        aw_redraw(w);
+        return 1;
+    }
+    int cx[64], cw[64];
+    lb_cols(l, cx, cw);
+    if (l->titles && in->y < w->y + 2 + th)
+    {
+        for (int c = 0; c < l->ncols; c++)
+            if (in->x >= cx[c] && in->x < cx[c] + cw[c] && !(l->cflags[c] & AW_LB_NOSORT))
+                aw_lb_sort(w, c, c == l->sortcol ? !l->sortdesc : 0);
+        return 1;
+    }
+    int vr = l->top + (in->y - w->y - 2 - th) / lb_rh();
+    if (vr < 0 || vr >= l->nvis)
+        return 1;
+    int i = l->vis[vr];
+    LBRow *row = &l->row[i];
+    if (row->flags & AW_LB_DISABLED)
+        return 1;
+    int x = cx[0] + 4 + row->level * LB_IND;
+    /* the tree triangle opens and closes */
+    if ((row->flags & AW_LB_PARENT) && in->x < x + LB_IND)
+    {
+        row->flags ^= AW_LB_OPEN;
+        lb_visible(l);
+        lb_clamp(l);
+        aw_redraw(w);
+        return 1;
+    }
+    if (l->tree)
+        x += LB_IND;
+    if ((row->flags & AW_LB_CHECK) && in->x >= x && in->x < x + lb_rh())
+    {
+        row->flags ^= AW_LB_CHECKED;
+        aw_redraw(w);
+        aw_changed(w, i);
+        return 1;
+    }
+    int dbl = i == l->sel && aeth_double_click(l->ls, l->lm, in->secs, in->micros);
+    l->ls = dbl ? 0 : in->secs;
+    l->lm = in->micros;
+    if (l->multi)
+    {
+        int shift = (in->qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+        if (shift && l->anchor >= 0)
+        {
+            /* Shift: from the last clicked to this one */
+            int a = -1, b = vr;
+            for (int k = 0; k < l->nvis; k++)
+                if (l->vis[k] == l->anchor) a = k;
+            if (a < 0) a = vr;
+            if (a > b) { int t = a; a = b; b = t; }
+            for (int k = a; k <= b; k++)
+                l->row[l->vis[k]].sel = 1;
+        }
+        else if (!dbl)
+        {
+            row->sel = !row->sel;
+            l->anchor = i;
+        }
+    }
+    l->sel = i;
+    aw_redraw(w);
+    if (w->win)
+        aw_changed_dbl(w, i, dbl);
+    return 1;
+}
+
+static void lb_set(AWidget *w, long v)
+{
+    LB *l = (LB *)w;
+    l->sel = v >= -1 && v < l->nrows ? (int)v : -1;
+    if (l->sel >= 0)
+    {
+        /* open its parents and bring it into view */
+        int lev = l->row[l->sel].level;
+        for (int i = l->sel - 1; i >= 0 && lev > 0; i--)
+            if (l->row[i].level < lev)
+            {
+                l->row[i].flags |= AW_LB_OPEN;
+                lev = l->row[i].level;
+            }
+        lb_visible(l);
+        for (int k = 0; k < l->nvis; k++)
+            if (l->vis[k] == l->sel && (k < l->top || k >= l->top + lb_rows(l)))
+                l->top = k - 1;
+        lb_clamp(l);
+    }
+}
+
+static long lb_get(AWidget *w) { return ((LB *)w)->sel; }
+
+static void lb_free_rows(LB *l)
+{
+    for (int i = 0; i < l->nrows; i++)
+    {
+        for (int c = 0; c < l->ncols; c++)
+            free(l->row[i].cells[c]);
+        free(l->row[i].cells);
+    }
+    l->nrows = 0;
+}
+
+static void lb_destroy(AWidget *w)
+{
+    LB *l = (LB *)w;
+    lb_free_rows(l);
+    for (int c = 0; l->titles && c < l->ncols; c++)
+        free(l->titles[c]);
+    free(l->titles);
+    free(l->weight);
+    free(l->cflags);
+    free(l->row);
+    free(l->vis);
+}
+
+static const AWClass lb_class = { "listbrowser", NULL, sizeof(LB), lb_measure, NULL, lb_draw, lb_input,
+                                  lb_set, lb_get, NULL, lb_destroy, NULL, NULL };
+
+AWidget *aw_listbrowser(int ncols, const char **titles, int rows)
+{
+    LB *l = (LB *)aw_new(&lb_class);
+    l->ncols = ncols < 1 ? 1 : ncols > 64 ? 64 : ncols;
+    l->rows = rows > 0 ? rows : 6;
+    l->weight = calloc((size_t)l->ncols, sizeof(int));
+    l->cflags = calloc((size_t)l->ncols, sizeof(int));
+    for (int c = 0; c < l->ncols; c++)
+        l->weight[c] = 1;
+    if (titles)
+    {
+        l->titles = calloc((size_t)l->ncols, sizeof(char *));
+        for (int c = 0; c < l->ncols; c++)
+            l->titles[c] = strdup(titles[c] ? titles[c] : "");
+    }
+    l->sel = l->anchor = l->sortcol = -1;
+    lb_visible(l);
+    l->base.hstretch = l->base.vstretch = 1;
+    return &l->base;
+}
+
+void aw_lb_column(AWidget *w, int col, int weight, int flags)
+{
+    LB *l = (LB *)w;
+    if (col < 0 || col >= l->ncols)
+        return;
+    l->weight[col] = weight > 0 ? weight : 1;
+    l->cflags[col] = flags;
+}
+
+void aw_lb_clear(AWidget *w)
+{
+    LB *l = (LB *)w;
+    lb_free_rows(l);
+    l->sel = l->anchor = -1;
+    l->top = 0;
+    lb_visible(l);
+    aw_redraw(w);
+}
+
+int aw_lb_add(AWidget *w, const char **cells, int level, int flags)
+{
+    LB *l = (LB *)w;
+    if (l->nrows == l->cap)
+    {
+        l->cap = l->cap ? l->cap * 2 : 32;
+        l->row = realloc(l->row, (size_t)l->cap * sizeof(LBRow));
+    }
+    LBRow *r = &l->row[l->nrows];
+    r->cells = calloc((size_t)l->ncols, sizeof(char *));
+    for (int c = 0; c < l->ncols; c++)
+        r->cells[c] = strdup(cells && cells[c] ? cells[c] : "");
+    r->level = level < 0 ? 0 : level;
+    r->flags = flags;
+    r->sel = 0;
+    l->nrows++;
+    lb_visible(l);
+    return l->nrows - 1;
+}
+
+int aw_lb_count(AWidget *w) { return ((LB *)w)->nrows; }
+
+const char *aw_lb_cell(AWidget *w, int row, int col)
+{
+    LB *l = (LB *)w;
+    return row >= 0 && row < l->nrows && col >= 0 && col < l->ncols ? l->row[row].cells[col] : "";
+}
+
+int aw_lb_flags(AWidget *w, int row)
+{
+    LB *l = (LB *)w;
+    return row >= 0 && row < l->nrows ? l->row[row].flags : 0;
+}
+
+void aw_lb_set_flags(AWidget *w, int row, int flags)
+{
+    LB *l = (LB *)w;
+    if (row < 0 || row >= l->nrows)
+        return;
+    l->row[row].flags = flags;
+    lb_visible(l);
+    lb_clamp(l);
+    aw_redraw(w);
+}
+
+void aw_lb_multi(AWidget *w, int on) { ((LB *)w)->multi = on; }
+
+int aw_lb_selected(AWidget *w, int row)
+{
+    LB *l = (LB *)w;
+    if (row < 0 || row >= l->nrows)
+        return 0;
+    return l->multi ? l->row[row].sel : row == l->sel;
+}
+
+void aw_lb_select(AWidget *w, int row, int on)
+{
+    LB *l = (LB *)w;
+    if (row < 0 || row >= l->nrows)
+        return;
+    if (l->multi)
+        l->row[row].sel = on;
+    else
+        l->sel = on ? row : -1;
+    aw_redraw(w);
+}
+
+/* ------------------------------------------------------------------ colorwheel.gadget */
+
+typedef struct { AWidget base; double h, s; int drag; } Wheel;
+
+uint32_t aw_hsv(double h, double s, double v);
+uint32_t aw_hsv(double h, double s, double v)
+{
+    /* h 0..360, s, v 0..1 */
+    double c = v * s, hh = h / 60.0, x = c * (1 - __builtin_fabs(__builtin_fmod(hh, 2) - 1)), m = v - c;
+    double r = 0, g = 0, b = 0;
+    if (hh < 1)      { r = c; g = x; }
+    else if (hh < 2) { r = x; g = c; }
+    else if (hh < 3) { g = c; b = x; }
+    else if (hh < 4) { g = x; b = c; }
+    else if (hh < 5) { r = x; b = c; }
+    else             { r = c; b = x; }
+    return ((uint32_t)((r + m) * 255 + .5) << 16) | ((uint32_t)((g + m) * 255 + .5) << 8) | (uint32_t)((b + m) * 255 + .5);
+}
+
+void aw_rgb_hsv(uint32_t rgb, double *h, double *s, double *v);
+void aw_rgb_hsv(uint32_t rgb, double *h, double *s, double *v)
+{
+    double r = ((rgb >> 16) & 255) / 255.0, g = ((rgb >> 8) & 255) / 255.0, b = (rgb & 255) / 255.0;
+    double mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    *v = mx;
+    *s = mx > 0 ? d / mx : 0;
+    if (d <= 0)      *h = 0;
+    else if (mx == r) *h = 60 * __builtin_fmod((g - b) / d + 6, 6);
+    else if (mx == g) *h = 60 * ((b - r) / d + 2);
+    else              *h = 60 * ((r - g) / d + 4);
+}
+
+static void wheel_measure(AWidget *w, int *mw, int *mh) { (void)w; *mw = *mh = 120; }
+
+static void wheel_geom(AWidget *w, int *cx, int *cy, int *rad)
+{
+    int d = w->w < w->h ? w->w : w->h;
+    *rad = d / 2 - 3;
+    *cx = w->x + w->w / 2;
+    *cy = w->y + w->h / 2;
+}
+
+static void wheel_draw(AWidget *w, struct ARastPort *rp)
+{
+    Wheel *wh = (Wheel *)w;
+    fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, PEN_BACKGROUND);
+    int cx, cy, r;
+    wheel_geom(w, &cx, &cy, &r);
+    for (int y = -r - 2; y <= r + 2; y++)
+        for (int x = -r - 2; x <= r + 2; x++)
+        {
+            double d = __builtin_sqrt((double)(x * x + y * y));
+            if (d <= r)
+            {
+                double ang = __builtin_atan2(-(double)y, (double)x) * 180.0 / 3.14159265358979;
+                if (ang < 0) ang += 360;
+                uint32_t c = aw_hsv(ang, d / r, w->disabled ? 0.4 : 1.0);
+                unsigned a = d > r - 1 ? (unsigned)((r - d + 1) * 255) : 255;
+                blend(rp, cx + x, cy + y, (a << 24) | c);
+            }
+            else if (d <= r + 2)
+                blend(rp, cx + x, cy + y, 0xFF000000u | (d <= r + 1 ? PEN_SHADOW : PEN_SHINE));
+        }
+    /* the picked point: a small ring */
+    double a = wh->h * 3.14159265358979 / 180.0;
+    int px = cx + (int)(__builtin_cos(a) * wh->s * r), py = cy - (int)(__builtin_sin(a) * wh->s * r);
+    for (int k = 0; k < 24; k++)
+    {
+        double t = k * 3.14159265358979 / 12;
+        blend(rp, px + (int)(__builtin_cos(t) * 4), py + (int)(__builtin_sin(t) * 4), 0xFF000000u | PEN_SHADOW);
+        blend(rp, px + (int)(__builtin_cos(t) * 3), py + (int)(__builtin_sin(t) * 3), 0xFF000000u | PEN_FILLTEXT);
+    }
+}
+
+static int wheel_input(AWidget *w, const AWInput *in)
+{
+    Wheel *wh = (Wheel *)w;
+    if (in->type == AWE_UP) { wh->drag = 0; return 1; }
+    if (in->type == AWE_DOWN) wh->drag = 1;
+    if (!wh->drag || (in->type != AWE_DOWN && in->type != AWE_MOVE))
+        return 1;
+    int cx, cy, r;
+    wheel_geom(w, &cx, &cy, &r);
+    double dx = in->x - cx, dy = cy - in->y, d = __builtin_sqrt(dx * dx + dy * dy);
+    double ang = __builtin_atan2(dy, dx) * 180.0 / 3.14159265358979;
+    if (ang < 0) ang += 360;
+    wh->h = ang;
+    wh->s = d / r > 1 ? 1 : d / r;
+    aw_redraw(w);
+    aw_changed(w, (long)aw_hsv(wh->h, wh->s, 1));
+    return 1;
+}
+
+static void wheel_set(AWidget *w, long v)
+{
+    Wheel *wh = (Wheel *)w;
+    double val;
+    aw_rgb_hsv((uint32_t)v, &wh->h, &wh->s, &val);
+}
+
+static long wheel_get(AWidget *w) { Wheel *wh = (Wheel *)w; return (long)aw_hsv(wh->h, wh->s, 1); }
+
+static const AWClass wheel_class = { "colorwheel", NULL, sizeof(Wheel), wheel_measure, NULL, wheel_draw,
+                                     wheel_input, wheel_set, wheel_get, NULL, NULL, NULL, NULL };
+
+AWidget *aw_colorwheel(uint32_t rgb)
+{
+    Wheel *wh = (Wheel *)aw_new(&wheel_class);
+    wheel_set(&wh->base, (long)rgb);
+    return &wh->base;
+}

@@ -17,6 +17,12 @@
  *   led.image                 aw_led
  *   bevel.image               aw_separator (framed groups: aw_group_title / AW_FRAME)
  *   bitmap.image, penmap      aw_image, aw_image_png
+ *   listbrowser.gadget        aw_listbrowser (columns, title bar with sorting, tree, several selected)
+ *   colorwheel.gadget         aw_colorwheel
+ *   getfile.gadget            aw_getfile        (asl file requester: aw_request_file)
+ *   getfont.gadget            aw_getfont        (asl font requester: aw_request_font)
+ *   getscreenmode.gadget      aw_getscreenmode  (asl screen mode requester: aw_request_screenmode)
+ *   getcolor.gadget           aw_getcolor       (colour requester: aw_request_colour)
  *   label.image               aw_label (aether/widget.h)
  *   space.gadget              aw_space (aether/widget.h)
  *
@@ -74,5 +80,47 @@ AWidget *aw_separator(int vertical);
 /* bitmap.image / penmap.image: a picture (ARGB, with alpha); the pixels are copied */
 AWidget *aw_image(const uint32_t *argb, int w, int h);
 AWidget *aw_image_png(const char *path);                 /* an AetherOS path or a host path */
+
+/* listbrowser.gadget: rows of columns. Value = the row clicked (ev.dbl for a double click). */
+AWidget *aw_listbrowser(int ncols, const char **titles, int rows);  /* titles NULL: no title bar */
+#define AW_LB_RIGHT     1           /* column: text to the right */
+#define AW_LB_NOSORT    2           /* column: a click on its title does not sort */
+void aw_lb_column(AWidget *w, int col, int weight, int flags);
+void aw_lb_clear(AWidget *w);
+/* a row; level: its depth in the tree (0 = top); returns its index */
+#define AW_LB_EMPH      1           /* brighter (drawers in the file requester) */
+#define AW_LB_PARENT    2           /* has children: the rows after it one level deeper */
+#define AW_LB_OPEN      4           /* its children are shown */
+#define AW_LB_CHECK     8           /* has a check box */
+#define AW_LB_CHECKED   16
+#define AW_LB_DISABLED  32
+int  aw_lb_add(AWidget *w, const char **cells, int level, int flags);
+int  aw_lb_count(AWidget *w);
+const char *aw_lb_cell(AWidget *w, int row, int col);
+int  aw_lb_flags(AWidget *w, int row);
+void aw_lb_set_flags(AWidget *w, int row, int flags);
+void aw_lb_multi(AWidget *w, int on);                   /* Shift/clicks select several */
+int  aw_lb_selected(AWidget *w, int row);
+void aw_lb_select(AWidget *w, int row, int on);
+void aw_lb_sort(AWidget *w, int col, int descending);   /* top-level rows, with their children */
+
+/* colorwheel.gadget: hue round, saturation out; value = 0xRRGGBB at full brightness */
+AWidget *aw_colorwheel(uint32_t rgb);
+
+/* asl.library requesters (modal: the program's other windows wait). Results are malloc'd, NULL
+ * when cancelled. */
+#define AW_ASL_SAVE      1          /* for saving: the file need not exist */
+#define AW_ASL_DRAWERS   2          /* drawers only */
+#define AW_ASL_PATTERN   4          /* with a pattern field */
+char *aw_request_file(const char *title, const char *initial, int flags);      /* "Work:Dir/File" */
+char *aw_request_font(const char *title, const char *initial);                 /* "FONTS:x.ttf/16" */
+char *aw_request_screenmode(const char *title, const char *initial);           /* "1920x1080@60" */
+int   aw_request_colour(const char *title, uint32_t initial, uint32_t *out);   /* 1 = picked */
+
+/* get*.gadget: the value shown, with a button that opens the requester; aw_get_text / aw_set_text */
+AWidget *aw_getfile(const char *title, const char *path, int flags);
+AWidget *aw_getfont(const char *title, const char *spec);
+AWidget *aw_getscreenmode(const char *title, const char *mode);
+AWidget *aw_getcolor(const char *title, uint32_t rgb);   /* aw_get / aw_set: 0xRRGGBB */
 
 #endif

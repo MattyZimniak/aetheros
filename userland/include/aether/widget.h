@@ -159,6 +159,7 @@ AWidget *aw_new(const AWClass *cls);
 void     aw_add(AWidget *group, AWidget *child);
 void     aw_redraw(AWidget *w);                       /* draw one widget and show it */
 void     aw_changed(AWidget *w, long value);          /* signals, links, the event for the program */
+void     aw_changed_dbl(AWidget *w, long value, int dbl);   /* the same, marked as a double click */
 struct AFont *aw_font(void);
 int      aw_shown(AWidget *w);                        /* it and all its parents are not hidden */
 void     aw_relayout(AWWindow *w);                    /* lay the window out again and draw it */

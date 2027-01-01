@@ -40,6 +40,28 @@ static struct
 static int fbfd = -1;
 static size_t fb_size;
 
+/* the modes the monitor takes, for the ScreenMode requester: "W H Hz NAME", the current with '*' */
+static void write_modes(const drmModeModeInfo *m, int n, const drmModeModeInfo *cur)
+{
+    const char *run = getenv("AETHER_RUN");
+    char path[512];
+    snprintf(path, sizeof(path), "%s/screenmodes", run && *run ? run : "/run/aether");
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return;
+    for (int i = 0; i < n; i++)
+    {
+        int dup = 0;
+        for (int j = 0; j < i; j++)
+            if (m[j].hdisplay == m[i].hdisplay && m[j].vdisplay == m[i].vdisplay && m[j].vrefresh == m[i].vrefresh)
+                dup = 1;
+        if (!dup)
+            fprintf(f, "%d %d %u %s%s\n", m[i].hdisplay, m[i].vdisplay, m[i].vrefresh, m[i].name,
+                    !memcmp(&m[i], cur, sizeof(*cur)) ? " *" : "");
+    }
+    fclose(f);
+}
+
 static int open_drm(struct output *o)
 {
     drmModeRes *res;
@@ -83,6 +105,7 @@ static int open_drm(struct output *o)
                 break;
             }
         drm.conn = conn->connector_id;
+        write_modes(conn->modes, conn->count_modes, &drm.mode);
         /* a CRTC its encoder can drive */
         drmModeEncoder *enc = conn->encoder_id ? drmModeGetEncoder(drm.fd, conn->encoder_id) : NULL;
         if (enc && enc->crtc_id)

@@ -158,6 +158,13 @@ void aw_changed(AWidget *w, long value)
         w->win->dbl = 0;
 }
 
+void aw_changed_dbl(AWidget *w, long value, int dbl)
+{
+    if (w->win)
+        w->win->dbl = dbl;
+    aw_changed(w, value);
+}
+
 void aw_connect(AWidget *src, AWSignal fn, void *user)
 {
     struct AWConn *c = calloc(1, sizeof(*c));
@@ -806,7 +813,7 @@ static int string_input(AWidget *w, const AWInput *in)
     {
         string_commit(s);
         aw_redraw(w);
-        aw_changed(w, s->numeric ? s->value : 0);
+        aw_changed(w, s->numeric ? s->value : 1);     /* text: 1 = Return (Tab gives 0) */
         return 1;
     }
     if (amiga && (c == 'c' || c == 'C'))
