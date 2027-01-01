@@ -97,8 +97,42 @@ static void draw(AWidget *w, struct ARastPort *rp)
     void (*f)(AWidget *, struct ARastPort *) = METHOD(w, draw);
     if (f)
         f(w, rp);
+    int (*clip)(AWidget *, int, int *, int *, int *, int *) = METHOD(w, clip_kid);
     for (int i = 0; i < w->nkids; i++)
-        draw(w->kids[i], rp);
+    {
+        int x0, y0, x1, y1, c0 = rp->cx0, c1 = rp->cy0, c2 = rp->cx1, c3 = rp->cy1;
+        if (clip && clip(w, i, &x0, &y0, &x1, &y1))
+        {
+            if (rp->cx0 < x0) rp->cx0 = x0;
+            if (rp->cy0 < y0) rp->cy0 = y0;
+            if (rp->cx1 > x1) rp->cx1 = x1;
+            if (rp->cy1 > y1) rp->cy1 = y1;
+        }
+        if (rp->cx0 < rp->cx1 && rp->cy0 < rp->cy1)
+            draw(w->kids[i], rp);
+        rp->cx0 = c0; rp->cy0 = c1; rp->cx1 = c2; rp->cy1 = c3;
+    }
+}
+
+/* the clip its containers put on a widget (a part of a virtual group) */
+static void ancestor_clip(AWidget *w, struct ARastPort *rp)
+{
+    for (AWidget *k = w, *p = w->parent; p; k = p, p = p->parent)
+    {
+        int (*clip)(AWidget *, int, int *, int *, int *, int *) = METHOD(p, clip_kid);
+        if (!clip)
+            continue;
+        int idx = 0, x0, y0, x1, y1;
+        while (idx < p->nkids && p->kids[idx] != k)
+            idx++;
+        if (clip(p, idx, &x0, &y0, &x1, &y1))
+        {
+            if (rp->cx0 < x0) rp->cx0 = x0;
+            if (rp->cy0 < y0) rp->cy0 = y0;
+            if (rp->cx1 > x1) rp->cx1 = x1;
+            if (rp->cy1 > y1) rp->cy1 = y1;
+        }
+    }
 }
 
 static struct ARastPort *rport(AWidget *w)
@@ -122,7 +156,11 @@ void aw_redraw(AWidget *w)
 {
     if (!w->win || !w->win->win || w->w <= 0 || !aw_shown(w))
         return;
-    draw(w, rport(w));
+    struct ARastPort *rp = rport(w);
+    ancestor_clip(w, rp);
+    if (rp->cx0 >= rp->cx1 || rp->cy0 >= rp->cy1)
+        return;
+    draw(w, rp);
     aeth_refresh_window(w->win->win, w->x, w->y, w->w, w->h);
 }
 
@@ -599,7 +637,9 @@ AWidget *aw_checkbox(const char *text, int checked)
 
 /* ------------------------------------------------------------------ chooser (cycle) */
 
-typedef struct { Button b; const char **labels; int n, sel; } Chooser;
+typedef struct { Button b; const char **labels; int n, sel, popup; } Chooser;
+
+int aw_popup_menu_min(AWWindow *w, int x, int y, int minw, const char **items, int n);
 
 static void chooser_measure(AWidget *w, int *mw, int *mh)
 {
@@ -618,6 +658,23 @@ static void chooser_draw(AWidget *w, struct ARastPort *rp)
     int pr = c->b.pressed;
     fill(rp, w->x, w->y, w->x + w->w - 1, w->y + w->h - 1, pr ? PEN_PRESSED : PEN_BUTTON);
     aeth_bevel(rp, w->x, w->y, w->w, w->h, pr);
+    if (c->popup)
+    {
+        /* ReAction's pop-up chooser: the choice, then a separator and the drop-down arrow */
+        int h = w->h, sep = w->x + w->w - h - 2, cx = sep + 2 + h / 2, cy = w->y + h / 2;
+        text_center(rp, w->x + 4, w->y, sep - w->x - 4, h, c->sel < c->n ? c->labels[c->sel] : "",
+                    pr ? PEN_HIGHLIGHT : tcol(w));
+        rp->apen = PEN_SHADOW; aeth_move(rp, sep, w->y + 3); aeth_draw(rp, sep, w->y + h - 4);
+        rp->apen = PEN_SHINE; aeth_move(rp, sep + 1, w->y + 3); aeth_draw(rp, sep + 1, w->y + h - 4);
+        rp->apen = pr ? PEN_HIGHLIGHT : tcol(w);
+        for (int k = 0; k < 4; k++)
+        {
+            aeth_move(rp, cx - 3 + k, cy - 2 + k);
+            aeth_draw(rp, cx + 3 - k, cy - 2 + k);
+        }
+        aeth_move(rp, cx - 4, cy + 4); aeth_draw(rp, cx + 4, cy + 4);
+        return;
+    }
     /* the cycle glyph and its separator */
     int h = w->h, s = h / 2 - 2, cx = w->x + 2 + h / 2, cy = w->y + h / 2;
     rp->apen = pr ? PEN_HIGHLIGHT : tcol(w);
@@ -634,6 +691,27 @@ static void chooser_draw(AWidget *w, struct ARastPort *rp)
 static int chooser_input(AWidget *w, const AWInput *in)
 {
     Chooser *c = (Chooser *)w;
+    if (c->popup && in->type == AWE_DOWN && c->n)
+    {
+        /* ReAction's chooser: the list pops up under it; the popup takes the rest of the click */
+        if (w->win)
+            w->win->grab = NULL;
+        c->b.pressed = 1;
+        aw_redraw(w);
+        int r = aw_popup_menu_min(w->win, w->x, w->y + w->h, w->w, c->labels, c->n);
+        c->b.pressed = 0;
+        if (r >= 0 && r != c->sel)
+        {
+            c->sel = r;
+            aw_redraw(w);
+            aw_changed(w, r);
+        }
+        else
+            aw_redraw(w);
+        return 1;
+    }
+    if (c->popup)
+        return 1;
     if (in->type == AWE_UP)
     {
         c->b.pressed = 0;
@@ -656,6 +734,12 @@ static long chooser_get(AWidget *w) { return ((Chooser *)w)->sel; }
 
 static const AWClass chooser_class = { "chooser", &button_class, sizeof(Chooser), chooser_measure, NULL, chooser_draw,
                                        chooser_input, chooser_set, chooser_get, NULL, NULL, NULL, NULL };
+
+void aw_chooser_popup(AWidget *w, int on)
+{
+    if (w->cls == &chooser_class)
+        ((Chooser *)w)->popup = on;
+}
 
 AWidget *aw_chooser(const char **labels, int n, int sel)
 {
@@ -972,6 +1056,16 @@ const char *aw_get_text(AWidget *w)
     if (w->cls == &button_class || w->cls == &check_class || w->cls == &label_class || w->cls == &boxtext_class)
         return ((Button *)w)->text ? ((Button *)w)->text : "";
     return "";
+}
+
+void aw_unfocus(AWidget *any)
+{
+    if (!any || !any->win || !any->win->focus)
+        return;
+    AWidget *old = any->win->focus;
+    any->win->focus = NULL;
+    void (*f)(AWidget *, int) = METHOD(old, focus);
+    if (f) f(old, 0);
 }
 
 void aw_focus(AWidget *w)
@@ -1387,9 +1481,13 @@ AWidget *aw_text(const char *text)
 
 static AWidget *widget_at(AWidget *w, int x, int y)
 {
+    int (*clip)(AWidget *, int, int *, int *, int *, int *) = METHOD(w, clip_kid);
     for (int i = w->nkids - 1; i >= 0; i--)
     {
         AWidget *k = w->kids[i];
+        int x0, y0, x1, y1;
+        if (clip && clip(w, i, &x0, &y0, &x1, &y1) && (x < x0 || y < y0 || x >= x1 || y >= y1))
+            continue;
         if (!k->hidden && inside(k, x, y))
         {
             AWidget *deep = widget_at(k, x, y);
@@ -1626,7 +1724,8 @@ int aw_window_handle(AWWindow *win, const struct AIntuiMessage *m, AWEvent *ev)
         }
         break;
     case IDCMP_VANILLAKEY:
-        if (m->Text[0] == '\t')
+        if (m->Text[0] == '\t' && !(win->focus && win->focus->focusable == 2 &&
+                                     !(m->Qualifier & (IEQUALIFIER_LALT | IEQUALIFIER_RALT))))
         {
             /* Tab / Shift+Tab: the next text field */
             AWidget *f[64];
@@ -1643,9 +1742,8 @@ int aw_window_handle(AWWindow *win, const struct AIntuiMessage *m, AWEvent *ev)
                 {
                     /* leaving a field reports it, as Return does */
                     AWidget *old = win->focus;
-                    String *s = (String *)old;
                     aw_focus(nx);
-                    if (!s->numeric)
+                    if (old->cls == &string_class && !((String *)old)->numeric)
                         aw_changed(old, 0);
                 }
                 else

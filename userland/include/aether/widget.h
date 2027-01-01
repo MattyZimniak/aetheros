@@ -68,6 +68,8 @@ typedef struct AWClass
     void (*destroy)(AWidget *w);
     void (*set_text)(AWidget *w, const char *text);          /* for aw_set_text / aw_get_text */
     const char *(*get_text)(AWidget *w);
+    /* a container that shows only part of a child (virtual): 1 and the rectangle to clip kid to */
+    int  (*clip_kid)(AWidget *w, int kid, int *x0, int *y0, int *x1, int *y1);
 } AWClass;
 
 typedef void (*AWSignal)(AWidget *src, long value, void *user);
@@ -87,7 +89,7 @@ struct AWidget
     int       minw, minh;       /* at least this big (aw_min_size) */
     int       disabled;
     int       hidden;           /* not drawn and not reached (a page not shown) */
-    int       focusable;
+    int       focusable;        /* 1: takes the keys; 2: takes Tab too (text editor) */
     int       id;
     char     *label;            /* aw_labeled: shown left of it by the group */
     struct AWConn *conns;
@@ -162,6 +164,7 @@ void     aw_changed(AWidget *w, long value);          /* signals, links, the eve
 void     aw_changed_dbl(AWidget *w, long value, int dbl);   /* the same, marked as a double click */
 struct AFont *aw_font(void);
 int      aw_shown(AWidget *w);                        /* it and all its parents are not hidden */
-void     aw_relayout(AWWindow *w);                    /* lay the window out again and draw it */
+void     aw_relayout(AWWindow *w);
+void     aw_unfocus(AWidget *any);                    /* no widget of its window has the keys */                    /* lay the window out again and draw it */
 
 #endif

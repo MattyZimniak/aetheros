@@ -7,7 +7,7 @@
 
 CC      ?= cc
 CFLAGS  ?= -O2 -g
-CFLAGS  += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -fPIC -Iinclude -pthread
+CFLAGS  += -std=c11 -Wall -Wextra -Wno-unused-parameter -Wno-format-truncation -Wno-missing-field-initializers -fPIC -Iinclude -pthread
 LDFLAGS ?=
 # libaether's graphics: FreeType renders, HarfBuzz shapes
 FONTPKG := freetype2 harfbuzz

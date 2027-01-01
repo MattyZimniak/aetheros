@@ -36,7 +36,14 @@ The user interface is in Polish for now (the screenshots show it); localisation 
 - **Snapshot / Unsnapshot** (Amiga+S / Amiga+U), **Snapshot Window / All**: positions, window place
   and size, Show and View are kept in the `.info` files. Clean Up arranges icons without saving.
 - Drag and drop: move within a volume, copy between volumes, drop onto a drawer, a disk or a
-  program (which opens the file).
+  program (which opens the file). Lasso and Shift+click select several icons.
+- The menus of 3.2: Workbench (Backdrop, Execute Command, Redraw / Update All, Last Message, About,
+  Quit), Window (New Drawer, Open Parent, Update, Select Contents, Clean Up, Resize to Fit,
+  Snapshot, Show, View By Icon / Name / Date / Size / Type), Icons (Open, Copy, Rename,
+  Information, Snapshot / Unsnapshot, Leave Out, Put Away, Delete, Empty Trash), Tools (Reset
+  Workbench).
+- A **Trashcan** on every volume, emptied after a question; **Leave Out / Put Away** keep icons on
+  the backdrop through the volume's `.backdrop` file, as on 3.2.
 - Menus under the right mouse button with sub-menus, check marks and **Amiga+key** shortcuts (the
   Amiga key is either Windows key — laptops often have only the left one).
 - **File types** (as DataTypes / DefIcons): recognised by content, then by name, from an editable
@@ -74,9 +81,13 @@ The user interface is in Polish for now (the screenshots show it); localisation 
   layout; Polish programmer's by default).
 - **Widgets** (`include/aether/widget.h`): what BOOPSI and ReAction give in 3.2, as a typed widget
   system in plain C — classes with a table of functions and inheritance, signals and links between
-  values, groups that lay out the window for any font. Window, layout, button, checkbox, chooser,
-  string (and password), integer, slider, list browser, radio button, label. The rest of the
-  ReAction classes are on the way.
+  values, groups that lay out the window for any font. The ReAction classes of 3.2
+  (`include/aether/reaction.h`): window, layout, page, clicktab, button, checkbox, chooser (cycle or
+  pop-up list), string, integer, slider, scroller, radio button, list browser (columns, sorting,
+  tree, check boxes, multi-select), texteditor, virtual, fuelgauge, palette, speedbar, datebrowser,
+  gradientslider, colorwheel, tapedeck, sketchboard, getfile, getfont, getscreenmode, getcolor,
+  popupmenu, requester, and the glyph, label, led, bevel and bitmap images.
+- asl.library requesters (file, font, screen mode) and a colour requester, as windows of widgets.
 - Requesters, the clipboard (in the display server), `gadtools`-style gadgets.
 
 ### Prefs and applications
@@ -147,7 +158,7 @@ Other disks in the computer are not touched.
 | N0–N2 | `libaether` (dos, exec), `aether-init`, Shell and `C:`, the display server, the Shell window | done |
 | N3–N4 | Workbench, menus, gadgets, requesters, Prefs, clipboard, file types, Ed, MultiView, widgets | done |
 | N5 | Linux programs: Wayland, rootless Xwayland, the squashfs Linux base, AppImages; Amiga icons (`.info`, GlowIcons, DefIcons); the Darkroom look | done |
-| N6 | the rest of 3.2.3: screens and border scrollers (done), all ReAction classes, Trashcan, Leave Out / Put Away, lasso and extended selection, the full Workbench menus, Palette prefs | next |
+| N6 | the rest of 3.2.3: screens and border scrollers, ReAction classes, asl requesters, Trashcan, Leave Out / Put Away, lasso, the full Workbench menus (done); Palette and ScreenMode prefs | next |
 | N7 | updates: a program for newer Kickstarts and Linux bases, system updates as packages with an Installer script | |
 | N8 | installer, ISO | |
 

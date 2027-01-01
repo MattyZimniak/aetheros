@@ -121,7 +121,7 @@ static void set_hidden(AWidget *w, int hidden)
 static void drop_hidden_focus(AWidget *w)
 {
     if (aw_has_focus(w) && !aw_shown(w))
-        aw_focus(NULL);
+        aw_unfocus(w);
     for (int i = 0; i < w->nkids; i++)
         drop_hidden_focus(w->kids[i]);
 }

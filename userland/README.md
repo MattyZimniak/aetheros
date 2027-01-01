@@ -32,6 +32,8 @@ make test     # unit tests, Shell scripts (tests/scripts/*, compared with *.expe
 | `lib/intuition.c` | windows, events (IDCMP), menus, clipboard, drag images, screen titles |
 | `lib/gadtools.c`, `lib/requester.c` | 3.x gadgets and requesters |
 | `lib/widget.c` | the typed widget system (classes with a function table, layout groups, signals) |
+| `lib/reaction.c`, `lib/reaction_text.c` | the other ReAction classes of 3.2 on the widget system |
+| `lib/asl.c` | asl requesters (file, font, screen mode), the colour requester, the get* gadgets |
 | `lib/prefs.c`, `lib/timeprefs.c` | ENV:Sys / ENVARC:Sys files (Save / Use), time zone, NTP |
 | `lib/filetype.c` | file types (by content, then by name) |
 | `lib/amigaicon.c`, `lib/iconimage.c` | `.info` icons: DiskObject, classic images, GlowIcons; PNG icons |

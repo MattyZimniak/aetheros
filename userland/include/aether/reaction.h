@@ -23,6 +23,11 @@
  *   getfont.gadget            aw_getfont        (asl font requester: aw_request_font)
  *   getscreenmode.gadget      aw_getscreenmode  (asl screen mode requester: aw_request_screenmode)
  *   getcolor.gadget           aw_getcolor       (colour requester: aw_request_colour)
+ *   texteditor.gadget         aw_texteditor
+ *   virtual.gadget            aw_virtual
+ *   popupmenu.class           aw_popup_menu, and the chooser's pop-up list (aw_chooser_popup)
+ *   requester.class           aw_request, aw_request_string, aw_request_integer
+ *   sketchboard.gadget        aw_sketchboard
  *   label.image               aw_label (aether/widget.h)
  *   space.gadget              aw_space (aether/widget.h)
  *
@@ -122,5 +127,33 @@ AWidget *aw_getfile(const char *title, const char *path, int flags);
 AWidget *aw_getfont(const char *title, const char *spec);
 AWidget *aw_getscreenmode(const char *title, const char *mode);
 AWidget *aw_getcolor(const char *title, uint32_t rgb);   /* aw_get / aw_set: 0xRRGGBB */
+
+/* texteditor.gadget: many lines, UTF-8; aw_get_text / aw_set_text take all of it. Mouse drag and
+ * Shift+arrows select; Amiga+C/X/V/A copy, cut, paste, select all. Value = the number of lines. */
+AWidget *aw_texteditor(const char *text, int rows);
+void     aw_te_readonly(AWidget *w, int on);
+void     aw_te_cursor(AWidget *w, int *line, int *column);      /* where the cursor is (0-based) */
+
+/* virtual.gadget: shows part of a child bigger than itself, with scrollers */
+AWidget *aw_virtual(AWidget *child, int width, int height);    /* the size it asks for itself */
+
+/* popupmenu.class: a list under the pointer in window w at x, y (inside the window); the item
+ * picked, -1 when none. Waits for it. */
+int      aw_popup_menu(AWWindow *w, int x, int y, const char **items, int n);
+/* the chooser pops its list (as ReAction's chooser) instead of cycling (as GadTools' cycle) */
+void     aw_chooser_popup(AWidget *chooser, int on);
+
+/* requester.class: an information requester (the button picked: 1, 2 ... and 0 for the last, as
+ * EasyRequest), a text requester (malloc'd, NULL when cancelled), a number requester (1 = OK) */
+int      aw_request(const char *title, const char *body, const char *buttons);   /* "OK|Anuluj" */
+char    *aw_request_string(const char *title, const char *body, const char *initial, int maxchars);
+int      aw_request_integer(const char *title, const char *body, long min, long max, long initial, long *out);
+
+/* sketchboard.gadget: a picture to draw in */
+enum { AW_SKETCH_PEN, AW_SKETCH_LINE, AW_SKETCH_RECT, AW_SKETCH_FILLRECT, AW_SKETCH_ERASER };
+AWidget  *aw_sketchboard(int width, int height, uint32_t paper);
+void      aw_sketch_tool(AWidget *w, int tool, uint32_t colour, int size);
+void      aw_sketch_clear(AWidget *w);
+uint32_t *aw_sketch_pixels(AWidget *w, int *width, int *height);  /* ARGB, the gadget's own */
 
 #endif

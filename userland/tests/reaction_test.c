@@ -10,6 +10,7 @@
 
 #include <aether/dos.h>
 
+#include <linux/input-event-codes.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +52,7 @@ static int events(int id, AWEvent *out)
 static int fails;
 static void expect(const char *what, int ok) { printf("%s: %s\n", what, ok ? "ok" : "BŁĄD"); if (!ok) fails++; }
 
-enum { ID_TABS = 1, ID_FUEL, ID_SCROLL, ID_PAL, ID_SPEED, ID_GRAD, ID_TAPE, ID_DATE, ID_LB, ID_GETFILE, ID_GETCOL };
+enum { ID_TABS = 1, ID_FUEL, ID_SCROLL, ID_PAL, ID_SPEED, ID_GRAD, ID_TAPE, ID_DATE, ID_LB, ID_GETFILE, ID_GETCOL, ID_TE, ID_SKETCH, ID_CHOOSE };
 
 /* the requesters wait for an answer: a second thread plays the user, by the layout dumps */
 static char dumpdir[256];
@@ -122,6 +123,37 @@ static void *file_user(void *arg)
     sclick(ok.x + ok.w / 2, ok.y + ok.h / 2);
     return NULL;
 }
+static void key(int code, const char *text, int qual_shift)
+{
+    struct dmsg m = { .type = DM_INJECT_KEY, .a = code, .b = 1 };
+    if (text) snprintf(m.text, sizeof(m.text), "%s", text);
+    if (qual_shift) { struct dmsg sh = { .type = DM_INJECT_KEY, .a = KEY_LEFTSHIFT, .b = 1 }; send(sh); }
+    send(m);
+    m.b = 0; m.text[0] = 0;
+    send(m);
+    if (qual_shift) { struct dmsg sh = { .type = DM_INJECT_KEY, .a = KEY_LEFTSHIFT, .b = 0 }; send(sh); }
+}
+static void type(const char *s)
+{
+    while (*s)
+    {
+        char one[8] = { 0 };
+        int l = 1;
+        while (s[l] && ((unsigned char)s[l] & 0xC0) == 0x80) l++;
+        memcpy(one, s, (size_t)l);
+        key(*s == '\r' ? KEY_ENTER : *s == '\b' ? KEY_BACKSPACE : KEY_A, one, 0);
+        s += l;
+    }
+}
+static int popup_x, popup_y, popup_rh;
+static void *popup_user(void *arg)
+{
+    (void)arg;
+    usleep(500000);
+    shot(shot_prefix, "popup");
+    sclick(popup_x + 20, popup_y + 2 + 2 * popup_rh + popup_rh / 2);      /* the third item */
+    return NULL;
+}
 static void *colour_user(void *arg)
 {
     (void)arg;
@@ -144,7 +176,7 @@ int main(int argc, char **argv)
     setenv("AETHER_LAYOUT_DUMP", dumpdir, 1);
     if (aeth_intuition_open() < 0)
         return 1;
-    static const char *tabs[] = { "Gadżety", "Obrazy", "Kalendarz", "Pliki" };
+    static const char *tabs[] = { "Gadżety", "Obrazy", "Kalendarz", "Pliki", "Edytor" };
     static const char *tools[] = { "Nowy", "Otwórz", "Zapisz", "Drukuj" };
     static const uint32_t cols[16] = { 0x121010, 0x1C1919, 0x2E1414, 0x3A3331, 0x8F857E, 0xD8CFC7, 0xF0E6DE, 0xC84630,
                                        0xE05D44, 0x6E9E6E, 0xD18F3B, 0xD94141, 0x3B6EA5, 0x7A5BA8, 0x2F8F8F, 0x000000 };
@@ -212,7 +244,21 @@ int main(int argc, char **argv)
         aw_labeled("Tryb ekranu", aw_getscreenmode("", "960x600@60")),
         aw_labeled("Kolor", aw_hgroup(0, gcol, aw_colorwheel(0xC84630), aw_space(), NULL)),
         NULL);
-    AWidget *tabsw = aw_id(aw_clicktab(tabs, 4, 0, page1, page2, page3, page4, NULL), ID_TABS);
+    AWidget *te = aw_id(aw_texteditor("Pierwszy wiersz\nDrugi wiersz", 5), ID_TE);
+    AWidget *big = aw_vgroup(0, NULL), *vbtn[12];
+    for (int i = 0; i < 12; i++)
+    {
+        char b[32];
+        snprintf(b, sizeof(b), "Przycisk %d", i + 1);
+        aw_add(big, vbtn[i] = aw_button(b, 100 + i));
+    }
+    AWidget *virt = aw_virtual(big, 160, 90);
+    AWidget *sk = aw_id(aw_sketchboard(120, 90, 0xCFC6BE), ID_SKETCH);
+    static const char *opts[] = { "Pierwsza", "Druga", "Trzecia", "Czwarta" };
+    AWidget *choose = aw_id(aw_chooser(opts, 4, 0), ID_CHOOSE);
+    aw_chooser_popup(choose, 1);
+    AWidget *page5 = aw_vgroup(0, te, aw_hgroup(0, virt, sk, NULL), aw_labeled("Wybór", choose), NULL);
+    AWidget *tabsw = aw_id(aw_clicktab(tabs, 5, 0, page1, page2, page3, page4, page5, NULL), ID_TABS);
     AWidget *root = aw_vgroup(0, tabsw, NULL);
 
     win = aw_window_open_at("ReAction", root, AW_CLOSE | AW_SIZE, 60, 40);
@@ -312,6 +358,61 @@ int main(int argc, char **argv)
     events(ID_GETCOL, &ev);
     pthread_join(th1, NULL);
     expect("getcolor", aw_get(gcol) == 0xC84630);
+
+    /* the editor page */
+    int t3 = aeth_text_length(aw_font(), tabs[3], -1) + 24;
+    click_w(tabsw, 4 + t0 + t1 + t2 + t3 + 10, 6);
+    expect("clicktab: edytor", events(ID_TABS, &ev) && ev.value == 4);
+    /* texteditor: a click at the end of the second line, typing, a new line, Backspace, Shift+Left */
+    int teh = aw_font()->height + 1;
+    click_w(te, te->w - 30, 2 + teh + teh / 2);
+    events(-1, &ev);
+    type(" i więcej\rTrzeci");
+    type("\b");
+    events(-1, &ev);
+    expect("texteditor: pisanie", !strcmp(aw_get_text(te), "Pierwszy wiersz\nDrugi wiersz i więcej\nTrzec"));
+    key(KEY_LEFT, NULL, 1);
+    key(KEY_LEFT, NULL, 1);
+    type("X");
+    events(-1, &ev);
+    int cl, cc;
+    aw_te_cursor(te, &cl, &cc);
+    expect("texteditor: zaznaczenie", !strcmp(aw_get_text(te), "Pierwszy wiersz\nDrugi wiersz i więcej\nTrzX") && cl == 2 && cc == 4);
+    /* Tab stays in the editor */
+    key(KEY_TAB, "\t", 0);
+    events(-1, &ev);
+    expect("texteditor: Tab", strstr(aw_get_text(te), "TrzX    ") != NULL && aw_has_focus(te));
+
+    /* virtual: the down arrow of its scroller moves the buttons up */
+    int by = vbtn[0]->y;
+    AWidget *vs = virt->kids[1];
+    click_w(vs, vs->w / 2, vs->h - 6);
+    click_w(vs, vs->w / 2, vs->h - 6);
+    events(-1, &ev);
+    expect("virtual", !vs->hidden && vbtn[0]->y == by - 2);
+
+    /* sketchboard: a line with the pen */
+    aw_sketch_tool(sk, AW_SKETCH_PEN, 0xC84630, 3);
+    mouse(sk->x + 12, sk->y + 20, 0); mouse(sk->x + 12, sk->y + 20, 1);
+    mouse(sk->x + 40, sk->y + 20, 1); mouse(sk->x + 70, sk->y + 20, 1); mouse(sk->x + 70, sk->y + 20, 0);
+    events(ID_SKETCH, &ev);
+    int pw, ph;
+    uint32_t *px = aw_sketch_pixels(sk, &pw, &ph);
+    int drawn = 0;
+    for (int yy = 16; yy <= 22; yy++)
+        drawn |= (px[yy * pw + 50] & 0xFFFFFF) == 0xC84630;
+    expect("sketchboard", drawn && (px[60 * pw + 50] & 0xFFFFFF) == 0xCFC6BE);
+    shot(prefix, "editor");
+
+    /* chooser: its list pops up; the third item */
+    popup_x = ox + choose->x;
+    popup_y = oy + choose->y + choose->h;
+    popup_rh = aw_font()->height + 4;
+    pthread_create(&th1, NULL, popup_user, NULL);
+    click_w(choose, 20, choose->h / 2);
+    events(ID_CHOOSE, &ev);
+    pthread_join(th1, NULL);
+    expect("chooser: lista", aw_get(choose) == 2);
 
     aw_window_close(win);
     return fails ? 1 : 0;
